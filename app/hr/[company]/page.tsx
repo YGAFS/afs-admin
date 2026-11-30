@@ -485,17 +485,19 @@ export default function CompanyAttendancePage() {
 
   return (
     <div className="p-6">
-      <div className="flex items-center gap-4 mb-5">
-        <Link href="/hr" className="text-sm text-ink-faint hover:text-ink-muted">← HR</Link>
-        <h1 className="text-2xl font-bold text-ink">
-          {COMPANY_MAP[company]} {t('hr.attendance.management', locale)}
-        </h1>
-        <div className="flex items-center gap-2 ml-auto">
-          <button onClick={() => shiftMonth(-1)} className="px-3 py-1.5 border rounded-lg text-sm hover:bg-pill">◀</button>
+      <div className="mb-5 flex flex-wrap items-center gap-4 pr-16 sm:flex-nowrap">
+        <div className="flex min-w-0 items-center gap-4">
+          <Link href="/hr" className="shrink-0 text-sm text-ink-faint hover:text-ink-muted">← HR</Link>
+          <h1 className="min-w-0 truncate text-2xl font-bold text-ink">
+            {COMPANY_MAP[company]} {t('hr.attendance.management', locale)}
+          </h1>
+        </div>
+        <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-1 sm:ml-auto sm:w-auto sm:gap-2">
+          <button onClick={() => shiftMonth(-1)} className="shrink-0 px-2 py-1.5 border rounded-lg text-sm hover:bg-pill sm:px-3">◀</button>
           <div className="relative" ref={pickerRef}>
             <button
               onClick={() => { setPickerYear(year); setShowPicker(p => !p) }}
-              className="text-base font-semibold w-32 text-center px-2 py-1.5 rounded-lg hover:bg-pill transition-colors">
+              className="shrink-0 text-base font-semibold w-24 text-center px-1 py-1.5 rounded-lg hover:bg-pill transition-colors sm:w-32 sm:px-2">
               {monthLabel}
             </button>
             {showPicker && (
@@ -523,9 +525,9 @@ export default function CompanyAttendancePage() {
               </div>
             )}
           </div>
-          <button onClick={() => shiftMonth(1)} className="px-3 py-1.5 border rounded-lg text-sm hover:bg-pill">▶</button>
+          <button onClick={() => shiftMonth(1)} className="shrink-0 px-2 py-1.5 border rounded-lg text-sm hover:bg-pill sm:px-3">▶</button>
           <button onClick={() => { setYear(now.getFullYear()); setMonth(now.getMonth() + 1); setShowPicker(false) }}
-            className="px-3 py-1.5 border rounded-lg text-sm text-ink-muted hover:bg-pill">
+            className="shrink-0 px-2 py-1.5 border rounded-lg text-sm text-ink-muted hover:bg-pill whitespace-nowrap sm:px-3">
             {t('hr.attendance.this_month', locale)}
           </button>
           <button
@@ -552,7 +554,7 @@ export default function CompanyAttendancePage() {
               }).catch(() => {})
             }}
             disabled={!companyId}
-            className="px-3 py-1.5 border rounded-lg text-sm text-ink-muted hover:bg-pill disabled:opacity-40 whitespace-nowrap">
+            className="shrink-0 px-2 py-1.5 border rounded-lg text-sm text-ink-muted hover:bg-pill disabled:opacity-40 whitespace-nowrap sm:px-3">
             {locale === 'ko' ? '리포트' : 'Report'}
           </button>
         </div>
