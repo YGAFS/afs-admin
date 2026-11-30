@@ -325,10 +325,16 @@ export default function AttendanceGrid({ companyId, companyCode, year, month, on
       allVacByEmp[e.employee_id].push({ date: e.date, code: e.leave_code })
     }
 
+    // PTO balances must follow the month being viewed. Using the wall-clock
+    // date here made a historical view (for example, 2025) display today's
+    // anniversary balance instead of the balance as of that month.
     const now = new Date()
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    const selectedMonthEnd = new Date(year, month, 0)
+    const balanceAsOf = selectedMonthEnd > today ? today : selectedMonthEnd
     const vsMap: Record<string, EmpVacStat> = {}
     for (const emp of emps) {
-      vsMap[emp.id] = calcAnnivVacStat(emp, allVacByEmp[emp.id] ?? [], now)
+      vsMap[emp.id] = calcAnnivVacStat(emp, allVacByEmp[emp.id] ?? [], balanceAsOf)
     }
     const transformDoneAt = performance.now()
     loadTraceRef.current = { id: loadId, startedAt: loadStartedAt, apiDoneAt, transformDoneAt }
