@@ -493,11 +493,11 @@ export default function CompanyAttendancePage() {
           </h1>
         </div>
         <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-1 sm:ml-auto sm:w-auto sm:gap-2">
-          <button onClick={() => shiftMonth(-1)} className="shrink-0 px-2 py-1.5 border rounded-lg text-sm hover:bg-pill sm:px-3">◀</button>
+          <button onClick={() => shiftMonth(-1)} className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border px-2 text-sm hover:bg-pill sm:px-3">◀</button>
           <div className="relative" ref={pickerRef}>
             <button
               onClick={() => { setPickerYear(year); setShowPicker(p => !p) }}
-              className="shrink-0 text-base font-semibold w-24 text-center px-1 py-1.5 rounded-lg hover:bg-pill transition-colors sm:w-32 sm:px-2">
+              className="inline-flex h-9 w-24 shrink-0 items-center justify-center rounded-lg px-1 text-center text-base font-semibold transition-colors hover:bg-pill sm:w-32 sm:px-2">
               {monthLabel}
             </button>
             {showPicker && (
@@ -525,9 +525,9 @@ export default function CompanyAttendancePage() {
               </div>
             )}
           </div>
-          <button onClick={() => shiftMonth(1)} className="shrink-0 px-2 py-1.5 border rounded-lg text-sm hover:bg-pill sm:px-3">▶</button>
+          <button onClick={() => shiftMonth(1)} className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border px-2 text-sm hover:bg-pill sm:px-3">▶</button>
           <button onClick={() => { setYear(now.getFullYear()); setMonth(now.getMonth() + 1); setShowPicker(false) }}
-            className="shrink-0 px-2 py-1.5 border rounded-lg text-sm text-ink-muted hover:bg-pill whitespace-nowrap sm:px-3">
+            className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-2 text-sm text-ink-muted hover:bg-pill sm:px-3">
             {t('hr.attendance.this_month', locale)}
           </button>
           <button
@@ -554,7 +554,7 @@ export default function CompanyAttendancePage() {
               }).catch(() => {})
             }}
             disabled={!companyId}
-            className="shrink-0 px-2 py-1.5 border rounded-lg text-sm text-ink-muted hover:bg-pill disabled:opacity-40 whitespace-nowrap sm:px-3">
+            className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-2 text-sm text-ink-muted hover:bg-pill disabled:opacity-40 sm:px-3">
             {locale === 'ko' ? '리포트' : 'Report'}
           </button>
         </div>

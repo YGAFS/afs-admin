@@ -46,7 +46,7 @@ export default function AccountMenu() {
   const canAccessUtility = isSuperAdmin || allowedSections === null || Boolean(allowedSections?.includes('utilities'))
 
   return (
-    <div ref={menuRef} className="fixed top-4 right-8 z-[60]">
+    <div ref={menuRef} className="fixed top-6 right-8 z-[60]">
       <button
         type="button"
         onClick={() => setOpen(value => !value)}
