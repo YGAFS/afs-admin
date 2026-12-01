@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react'
 import { hrFetch } from '@/lib/hrApi'
 import { useAuth, useLocale } from '@/app/providers'
 import { t } from '@/lib/i18n'
+import { closedHolidaysFor, type CompanyCode } from '@/lib/holidays'
 
 type LeaveCode = 'L'|'L1'|'L2'|'L3'|'S'|'S1'|'S2'|'S3'|'W'|'W1'|'W2'|'W3'|'T'|'T1'|'T2'|'T3'|'B'|'O'|'C'
 type Employee  = {
@@ -289,6 +290,27 @@ export default function AttendanceGrid({ companyId, companyCode, year, month, on
       const key = `${e.employee_id}_${parseInt(e.date.split('-')[2], 10)}`
       const reportedAt = 'reported_at' in e ? (e.reported_at as string | null) : null
       ;(lm[key] ??= []).push({ code: e.leave_code as LeaveCode, hours: e.hours ?? undefined, reportedAt })
+    }
+
+    // The warehouse calendar is the default source for B (Holiday). Keep the
+    // attendance rows useful for future hires as well as employees already
+    // seeded in leave_entries; explicit entries remain untouched.
+    if (companyCode && ['AFS', 'TNT', 'ZFS'].includes(companyCode)) {
+      for (const holiday of closedHolidaysFor(companyCode as CompanyCode, year)) {
+        const day = Number(holiday.date.slice(8, 10))
+        if (day < 1 || day > daysInMonth) continue
+        const holidayDate = isoToLocal(holiday.date)
+        for (const emp of emps) {
+          const start = emp.start_date ? isoToLocal(emp.start_date) : null
+          const end = emp.end_date ? isoToLocal(emp.end_date) : null
+          if ((start && holidayDate < start) || (end && holidayDate > end)) continue
+          const key = `${emp.id}_${day}`
+          const entries = lm[key] ?? []
+          if (!entries.some(entry => entry.code === 'B')) {
+            lm[key] = [...entries, { code: 'B' }]
+          }
+        }
+      }
     }
     setLeaveMap(lm)
 

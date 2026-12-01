@@ -19,6 +19,7 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
       <nav className="space-y-1">
         <Link href={home} className={`block rounded-xl px-4 py-3 text-sm font-medium ${path === home ? 'bg-ink text-white' : 'text-ink-muted hover:bg-pill'}`}>My PTO</Link>
         <Link href={`${home}/policy`} className={`block rounded-xl px-4 py-3 text-sm font-medium ${path.endsWith('/policy') ? 'bg-ink text-white' : 'text-ink-muted hover:bg-pill'}`}>PTO Policy</Link>
+        <Link href={`${home}/holidays`} className={`block rounded-xl px-4 py-3 text-sm font-medium ${path.endsWith('/holidays') ? 'bg-ink text-white' : 'text-ink-muted hover:bg-pill'}`}>Company Holidays</Link>
         <Link href={`${home}/settings/security`} className={`block rounded-xl px-4 py-3 text-sm font-medium ${path.endsWith('/settings/security') ? 'bg-ink text-white' : 'text-ink-muted hover:bg-pill'}`}>Security</Link>
       </nav>
       <button onClick={logout} className="absolute bottom-6 left-6 flex items-center gap-2 rounded-xl px-2 py-2 text-sm text-ink-muted transition-colors hover:bg-pill hover:text-ink">
