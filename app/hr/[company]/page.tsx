@@ -485,7 +485,7 @@ export default function CompanyAttendancePage() {
 
   return (
     <div className="p-6">
-      <div className="mb-5 flex flex-wrap items-center gap-4 pr-16 sm:flex-nowrap">
+      <div className="sticky top-0 z-40 -mx-6 -mt-6 mb-5 flex flex-wrap items-center gap-4 border-b border-line-soft bg-pill/95 px-6 pb-3 pt-6 pr-16 backdrop-blur sm:flex-nowrap">
         <div className="flex min-w-0 items-center gap-4">
           <Link href="/hr" className="shrink-0 text-sm text-ink-faint hover:text-ink-muted">← HR</Link>
           <h1 className="min-w-0 truncate text-2xl font-bold text-ink">
