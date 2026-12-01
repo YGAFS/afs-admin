@@ -3,11 +3,14 @@
 import { useMemo, useState } from 'react'
 import {
   closedHolidaysFor,
+  daysBetweenIso,
   holidayComparisonFor,
   HOLIDAY_YEARS,
+  nextClosedHoliday,
   type CompanyCode,
   type HolidayStatus,
 } from '@/lib/holidays'
+import { portalBusinessDate } from '@/lib/portalAccess'
 
 const COMPANY_META: Record<CompanyCode, { label: string; location: string }> = {
   AFS: { label: 'AFS', location: 'Surrey, BC' },
@@ -46,27 +49,32 @@ export default function PortalHolidaysView({ company }: { company: { code: strin
   const ownRows = closedHolidaysFor(companyCode, year)
   const comparisonRows = holidayComparisonFor(year)
   const meta = COMPANY_META[companyCode]
+  const today = portalBusinessDate()
+  const todayLabel = new Date(`${today}T12:00:00`).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+  const upcomingFrom = year > Number(today.slice(0, 4)) ? `${year}-01-01` : today
+  const nextHoliday = nextClosedHoliday(companyCode, upcomingFrom)
+  const daysToHoliday = nextHoliday ? daysBetweenIso(today, nextHoliday.date) : null
 
   return <div className="mx-auto max-w-6xl p-6 md:p-10">
     <header className="mb-8 flex flex-wrap items-end justify-between gap-5">
       <div>
         <p className="mb-2 text-sm font-medium text-signal-pos">{company.name} · {meta.location}</p>
         <h1 className="text-3xl font-bold tracking-tight text-ink">Company Holidays</h1>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-muted">Review your company&apos;s scheduled closure days. Use Compare all companies to see how AFS, TNT, and ZFS differ.</p>
       </div>
-      <label className="text-sm font-semibold text-ink-muted">Year
-        <select aria-label="Holiday year" value={year} onChange={event => setYear(Number(event.target.value))} className="ml-3 rounded-xl border border-line bg-white py-3 pl-4 pr-10 font-semibold text-ink outline-none focus:ring-2 focus:ring-ink">
+      <div className="flex flex-wrap items-center gap-4">
+        <span className="text-sm font-medium text-ink-muted">Today · {todayLabel}</span>
+        <select aria-label="Holiday year" value={year} onChange={event => setYear(Number(event.target.value))} className="rounded-xl border border-line bg-white py-3 pl-4 pr-10 font-semibold text-ink outline-none focus:ring-2 focus:ring-ink">
           {years.map(value => <option key={value}>{value}</option>)}
         </select>
-      </label>
+      </div>
     </header>
 
     <section className="mb-6 grid gap-4 md:grid-cols-[1fr_auto]">
       <div className="rounded-3xl border border-line-soft bg-ink p-6 text-white shadow-sm">
-        <p className="text-sm font-medium text-white/60">{year} schedule</p>
-        <div className="mt-3 flex flex-wrap items-end gap-x-8 gap-y-3">
-          <div><p className="text-4xl font-bold">{ownRows.length}</p><p className="mt-1 text-sm text-white/65">closed days for {companyCode}</p></div>
-          <div className="max-w-sm text-sm leading-6 text-white/70">Open days in the source schedule remain regular operating days and are shown only in the comparison view.</div>
+        <p className="text-sm font-medium text-white/65">Upcoming Holiday</p>
+        <div className="mt-3 flex flex-wrap items-end justify-between gap-5">
+          {nextHoliday ? <div><p className="text-3xl font-bold tracking-tight">{nextHoliday.name}</p><p className="mt-2 text-sm text-white/75">{new Date(`${nextHoliday.date}T12:00:00`).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</p></div> : <p className="text-xl font-semibold text-white/80">No upcoming holiday published</p>}
+          {nextHoliday && <p className="text-3xl font-bold tracking-tight">{daysToHoliday === 0 ? 'Today' : `${daysToHoliday} days`}</p>}
         </div>
       </div>
       <label className="flex cursor-pointer items-center justify-between gap-5 rounded-3xl border border-line-soft bg-white px-6 py-5 shadow-sm md:min-w-72 md:flex-col md:items-start md:justify-center">
@@ -82,13 +90,12 @@ export default function PortalHolidaysView({ company }: { company: { code: strin
     {!compare ? (
       <section className="overflow-hidden rounded-3xl border border-line-soft bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-line-soft bg-pill px-5 py-4">
-          <div><h2 className="font-semibold text-ink">{companyCode} closure days</h2><p className="mt-1 text-xs text-ink-muted">{meta.location}</p></div>
+          <div><h2 className="font-semibold text-ink">{companyCode} Holiday</h2><p className="mt-1 text-xs text-ink-muted">{meta.location}</p></div>
           <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-ink-muted">{year}</span>
         </div>
         <div className="divide-y divide-line-soft">
           {ownRows.map(entry => <div key={entry.date} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div className="flex min-w-0 items-center gap-4"><div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-2xl bg-pill text-center"><span className="text-[10px] font-bold uppercase text-ink-faint">{entry.date.slice(5, 7)}</span><span className="text-lg font-bold leading-5 text-ink">{Number(entry.date.slice(8, 10))}</span></div><div className="min-w-0"><p className="font-semibold text-ink">{entry.name}</p><p className="mt-1 text-sm text-ink-muted">{dateLabel(entry.date)}</p></div></div>
-            <StatusBadge status={entry.status} />
           </div>)}
         </div>
       </section>
