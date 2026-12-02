@@ -297,6 +297,8 @@ export default function AttendanceGrid({ companyId, companyCode, year, month, on
     // seeded in leave_entries; explicit entries remain untouched.
     if (companyCode && ['AFS', 'TNT', 'ZFS'].includes(companyCode)) {
       for (const holiday of closedHolidaysFor(companyCode as CompanyCode, year)) {
+        const holidayMonth = Number(holiday.date.slice(5, 7))
+        if (holidayMonth !== month) continue
         const day = Number(holiday.date.slice(8, 10))
         if (day < 1 || day > daysInMonth) continue
         const holidayDate = isoToLocal(holiday.date)
