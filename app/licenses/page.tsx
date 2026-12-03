@@ -972,7 +972,7 @@ function M365SyncView({ company }: { company: string }) {
     setRegisterFailed(false)
     const item = registerTarget.item
     const result = await hrFetch<{ ok: boolean; account?: { account_id: string }; error?: string }>('/api/admin/m365-register', {
-      method: 'POST', body: JSON.stringify({ company, display_name: item.graph_name, email_address: item.email, license_plan: item.graph_plans?.join(', '), created_date: item.graph_created_at }),
+      method: 'POST', body: JSON.stringify({ company, graph_user_id: item.graph_user_id, display_name: item.graph_name, email_address: item.email, license_plan: item.graph_plans?.join(', '), created_date: item.graph_created_at }),
     })
     setRegistering(false)
     if (result.error) { setRegisterFailed(true); setRegisterMessage(`Registration failed: ${result.error.message}`); return }
