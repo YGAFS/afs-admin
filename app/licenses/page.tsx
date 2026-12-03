@@ -934,6 +934,10 @@ function M365SyncView({ company }: { company: string }) {
   const [registering, setRegistering] = useState(false)
   const [registerMessage, setRegisterMessage] = useState('')
   const [registerFailed, setRegisterFailed] = useState(false)
+  const [planMatchTarget, setPlanMatchTarget] = useState<{ item: M365Comparison; x: number; y: number } | null>(null)
+  const [matchingPlan, setMatchingPlan] = useState(false)
+  const [planMatchMessage, setPlanMatchMessage] = useState('')
+  const [planMatchFailed, setPlanMatchFailed] = useState(false)
 
   async function runDryRun() {
     setLoading(true)
@@ -967,13 +971,40 @@ function M365SyncView({ company }: { company: string }) {
     await runDryRun()
   }
 
+  async function matchPlan() {
+    const target = planMatchTarget
+    if (!target) return
+    const local = target?.item.local
+    if (!local?.id) return
+    const item = target.item
+    const localId = local.id
+    const microsoftPlan = item.graph_plans?.join(', ').trim()
+    if (!microsoftPlan) return
+    setMatchingPlan(true)
+    setPlanMatchMessage('')
+    setPlanMatchFailed(false)
+    const result = await hrFetch<{ ok: boolean; account?: { email_address: string | null; license_plan: string | null } }>('/api/admin/m365-plan-match', {
+      method: 'PATCH',
+      body: JSON.stringify({ license_id: localId, company, license_plan: microsoftPlan }),
+    })
+    setMatchingPlan(false)
+    setPlanMatchTarget(null)
+    if (result.error) {
+      setPlanMatchFailed(true)
+      setPlanMatchMessage(`Plan match failed: ${result.error.message}`)
+      return
+    }
+    setPlanMatchMessage(`Plan matched to Microsoft for ${result.data?.account?.email_address ?? 'the account'}.`)
+    await runDryRun()
+  }
+
   return (
     <div className="space-y-5">
       <div className="bg-white rounded-xl border border-line p-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-lg font-semibold text-ink">Microsoft 365 Comparison & History</h2>
-          <p className="text-sm text-ink-muted mt-1">Read-only comparison of Microsoft accounts and plans in the {company} tenant against the {company} license register.</p>
-          <p className="text-xs text-ink-faint mt-1">No automatic changes or database writes are performed.</p>
+          <p className="text-sm text-ink-muted mt-1">Comparison of Microsoft accounts and plans in the {company} tenant against the {company} license register.</p>
+          <p className="text-xs text-ink-faint mt-1">Right-click a plan mismatch to match the registered plan to Microsoft.</p>
         </div>
         <div className="flex items-end gap-2">
           <label className="text-xs text-ink-muted">Audit history period
@@ -989,6 +1020,7 @@ function M365SyncView({ company }: { company: string }) {
 
       {error && <div className="rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3">{error}</div>}
       {registerMessage && <div className={`rounded-lg border text-sm px-4 py-3 ${registerFailed ? 'bg-red-50 border-red-200 text-red-700' : 'bg-green-50 border-green-200 text-green-700'}`}>{registerMessage}</div>}
+      {planMatchMessage && <div className={`rounded-lg border text-sm px-4 py-3 ${planMatchFailed ? 'bg-red-50 border-red-200 text-red-700' : 'bg-green-50 border-green-200 text-green-700'}`}>{planMatchMessage}</div>}
       {!data && !loading && !error && <div className="bg-white rounded-xl border border-line p-10 text-center text-sm text-ink-muted">Load Microsoft data to see account comparisons and change history.</div>}
 
       {data && (
@@ -1015,7 +1047,17 @@ function M365SyncView({ company }: { company: string }) {
                 <th className="px-4 py-3 text-left">Created</th><th className="px-4 py-3 text-left">Result</th>
               </tr></thead>
               <tbody className="divide-y divide-gray-100">
-                {comparisons.map((item, index) => <tr key={`${item.graph_user_id ?? item.local?.id ?? 'row'}-${index}`} onContextMenu={event => { if (item.result === 'microsoft_only') { event.preventDefault(); setRegisterTarget({ item, x: event.clientX, y: event.clientY }) } }} className={item.result === 'microsoft_only' ? 'cursor-context-menu hover:bg-blue-50' : ''}>
+                {comparisons.map((item, index) => <tr key={`${item.graph_user_id ?? item.local?.id ?? 'row'}-${index}`} onContextMenu={event => {
+                  if (item.result === 'microsoft_only') {
+                    event.preventDefault()
+                    setPlanMatchTarget(null)
+                    setRegisterTarget({ item, x: event.clientX, y: event.clientY })
+                  } else if (item.result === 'plan_mismatch' && item.local?.id) {
+                    event.preventDefault()
+                    setRegisterTarget(null)
+                    setPlanMatchTarget({ item, x: event.clientX, y: event.clientY })
+                  }
+                }} className={item.result === 'microsoft_only' || item.result === 'plan_mismatch' ? 'cursor-context-menu hover:bg-blue-50' : ''}>
                   <td className="px-4 py-3">{item.email ?? item.local?.email_address ?? '—'}</td>
                   <td className="px-4 py-3">{item.graph_name ?? item.local?.display_name ?? '—'}</td>
                   <td className="px-4 py-3">{item.graph_plans?.join(', ') || '—'}</td>
@@ -1034,6 +1076,7 @@ function M365SyncView({ company }: { company: string }) {
         </>
       )}
       {registerTarget && <div className="fixed z-50 bg-white border border-line rounded-lg shadow-lg p-1" style={{ left: registerTarget.x, top: registerTarget.y }}><button onClick={registerAccount} disabled={registering} className="px-3 py-2 text-sm rounded-md hover:bg-blue-50 text-blue-700 whitespace-nowrap">{registering ? 'Registering…' : 'Register as AFS account'}</button></div>}
+      {planMatchTarget && <div className="fixed z-50 bg-white border border-line rounded-lg shadow-lg p-1" style={{ left: planMatchTarget.x, top: planMatchTarget.y }}><button onClick={matchPlan} disabled={matchingPlan} className="px-3 py-2 text-sm rounded-md hover:bg-blue-50 text-blue-700 whitespace-nowrap">{matchingPlan ? 'Matching plan…' : `Match registered plan to ${planMatchTarget.item.graph_plans?.join(', ') || 'Microsoft'}`}</button></div>}
     </div>
   )
 }
