@@ -71,28 +71,28 @@ export default function CategoriesPage() {
   return (
     <div className="p-6 max-w-2xl">
       <div className="flex items-center justify-between mb-1">
-        <h1 className="text-xl font-bold text-ink">구매 카테고리</h1>
+        <h1 className="text-xl font-bold text-ink">Purchase Categories</h1>
         <button
           onClick={openAdd}
           className="px-3 py-1.5 text-sm text-white bg-ink rounded-lg hover:bg-ink/90 transition-colors"
         >
-          + 카테고리 추가
+          + Add Category
         </button>
       </div>
       <p className="text-sm text-ink-faint mb-6">
-        &quot;식별정보 필요&quot;가 켜진 카테고리는 요청서 제출 시 SKU 또는 상품 URL 중 하나가 반드시 있어야 합니다.
+        Categories with &quot;Identifier Required&quot; enabled require either an SKU or a product URL when a request is submitted.
       </p>
 
       <div className="bg-white rounded-xl border border-line-soft overflow-hidden">
         {loading ? (
-          <div className="p-6 text-sm text-ink-faint">불러오는 중…</div>
+          <div className="p-6 text-sm text-ink-faint">Loading...</div>
         ) : (
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-line-soft text-left text-xs text-ink-faint uppercase tracking-wide">
-                <th className="px-4 py-2">이름</th>
-                <th className="px-4 py-2">식별정보 필요</th>
-                <th className="px-4 py-2">사용 중</th>
+                <th className="px-4 py-2">Name</th>
+                <th className="px-4 py-2">Identifier Required</th>
+                <th className="px-4 py-2">Active</th>
                 <th className="px-4 py-2"></th>
               </tr>
             </thead>
@@ -100,11 +100,11 @@ export default function CategoriesPage() {
               {categories.map(c => (
                 <tr key={c.id} className="border-b border-line-soft last:border-0">
                   <td className="px-4 py-2.5 text-ink">{c.name}</td>
-                  <td className="px-4 py-2.5 text-ink-muted">{c.requires_identifier ? '필요' : '-'}</td>
-                  <td className="px-4 py-2.5 text-ink-muted">{c.is_active ? '사용 중' : '비활성'}</td>
+                  <td className="px-4 py-2.5 text-ink-muted">{c.requires_identifier ? 'Required' : '-'}</td>
+                  <td className="px-4 py-2.5 text-ink-muted">{c.is_active ? 'Active' : 'Inactive'}</td>
                   <td className="px-4 py-2.5 text-right">
                     <button onClick={() => openEdit(c)} className="text-xs text-ink-muted hover:text-ink underline">
-                      수정
+                      Edit
                     </button>
                   </td>
                 </tr>
@@ -118,12 +118,12 @@ export default function CategoriesPage() {
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-ink">{editingId ? '카테고리 수정' : '카테고리 추가'}</h2>
+              <h2 className="text-base font-semibold text-ink">{editingId ? 'Edit Category' : 'Add Category'}</h2>
               <button onClick={() => setShowModal(false)} className="text-ink-faint hover:text-ink">✕</button>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-ink-muted mb-1">이름</label>
+              <label className="block text-xs font-semibold text-ink-muted mb-1">Name</label>
               <input
                 value={editCat.name ?? ''}
                 onChange={e => setEditCat(c => ({ ...c, name: e.target.value }))}
@@ -138,7 +138,7 @@ export default function CategoriesPage() {
                 onChange={e => setEditCat(c => ({ ...c, requires_identifier: e.target.checked }))}
                 className="w-4 h-4 accent-ink"
               />
-              SKU 또는 상품 URL 필수 (Warehouse Supplies, Equipment 등)
+              SKU or product URL required (Warehouse Supplies, Equipment, etc.)
             </label>
 
             <label className="flex items-center gap-2 text-sm text-ink cursor-pointer">
@@ -148,11 +148,11 @@ export default function CategoriesPage() {
                 onChange={e => setEditCat(c => ({ ...c, is_active: e.target.checked }))}
                 className="w-4 h-4 accent-ink"
               />
-              사용 중 (새 요청서 작성 시 선택 가능)
+              Active (available when creating a new request)
             </label>
 
             <div>
-              <label className="block text-xs font-semibold text-ink-muted mb-1">정렬 순서</label>
+              <label className="block text-xs font-semibold text-ink-muted mb-1">Sort Order</label>
               <input
                 type="number"
                 value={editCat.sort_order ?? 0}
@@ -166,14 +166,14 @@ export default function CategoriesPage() {
                 onClick={() => setShowModal(false)}
                 className="px-3 py-1.5 text-sm text-ink-muted border border-line bg-white rounded-lg hover:bg-pill transition-colors"
               >
-                취소
+                Cancel
               </button>
               <button
                 onClick={saveCategory}
                 disabled={saving}
                 className="px-3 py-1.5 text-sm text-white bg-ink rounded-lg hover:bg-ink/90 disabled:bg-ink-faint transition-colors"
               >
-                {saving ? '저장 중…' : '저장'}
+                {saving ? 'Saving...' : 'Save'}
               </button>
             </div>
           </div>

@@ -13,11 +13,11 @@ const supabase = createClient(
 )
 
 const ROLE_GREETING: Record<Role, string> = {
-  requester: '내 요청 현황입니다.',
-  purchasing: '처리가 필요한 구매 요청입니다.',
-  operations: 'PO 입력이 필요한 건입니다.',
-  bookkeeping: '회계 처리 및 고객 청구가 필요한 건입니다.',
-  admin: '전체 현황입니다.',
+  requester: 'Overview of your requests.',
+  purchasing: 'Purchase requests that need attention.',
+  operations: 'Requests that need a PO number.',
+  bookkeeping: 'Requests that need accounting or customer billing.',
+  admin: 'Overview of all requests.',
 }
 
 export default function DashboardPage() {
@@ -63,29 +63,29 @@ export default function DashboardPage() {
   return (
     <div className="p-6 space-y-6">
       <div>
-        <h1 className="text-xl font-bold text-ink">대시보드</h1>
+        <h1 className="text-xl font-bold text-ink">Dashboard</h1>
         <p className="text-sm text-ink-faint mt-1">{ROLE_GREETING[role]}</p>
       </div>
 
       {(role === 'purchasing' || role === 'admin') && (
         <div className="grid grid-cols-3 md:grid-cols-6 gap-3">
-          <StatTile label="검토 대기" value={counts.awaitingReview} />
-          <StatTile label="발주 대기" value={counts.awaitingPurchase} />
-          <StatTile label="PO 대기" value={counts.awaitingPo} />
-          <StatTile label="경리 대기" value={counts.awaitingBookkeeping} />
-          <StatTile label="청구 대기" value={counts.billingPending} />
-          <StatTile label="지연" value={counts.delayed} highlight={counts.delayed > 0} />
+          <StatTile label="Awaiting Review" value={counts.awaitingReview} />
+          <StatTile label="Awaiting Purchase" value={counts.awaitingPurchase} />
+          <StatTile label="Awaiting PO" value={counts.awaitingPo} />
+          <StatTile label="Awaiting Bookkeeping" value={counts.awaitingBookkeeping} />
+          <StatTile label="Awaiting Billing" value={counts.billingPending} />
+          <StatTile label="Delayed" value={counts.delayed} highlight={counts.delayed > 0} />
         </div>
       )}
 
       <div className="bg-white rounded-2xl border border-line-soft overflow-hidden">
         <div className="px-6 py-4 border-b border-line-soft">
-          <h2 className="text-sm font-semibold text-ink">내가 처리해야 할 항목</h2>
+          <h2 className="text-sm font-semibold text-ink">Items Requiring My Action</h2>
         </div>
         {loading ? (
-          <div className="p-6 text-sm text-ink-faint">불러오는 중…</div>
+          <div className="p-6 text-sm text-ink-faint">Loading...</div>
         ) : myActionItems.length === 0 ? (
-          <div className="p-6 text-sm text-ink-faint">처리할 항목이 없습니다.</div>
+          <div className="p-6 text-sm text-ink-faint">There are no items requiring action.</div>
         ) : (
           <ul className="divide-y divide-line-soft">
             {myActionItems.map(r => {
@@ -112,7 +112,7 @@ export default function DashboardPage() {
 
       {role === 'requester' && (
         <Link href="/requests/new" className="inline-block px-4 py-2 text-sm text-white bg-ink rounded-lg hover:bg-ink/90">
-          + 새 구매 요청 작성
+          + Create Purchase Request
         </Link>
       )}
     </div>

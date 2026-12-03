@@ -6,8 +6,8 @@ import { useAuth } from '@/app/providers'
 import RequestList, { type QueueConfig } from '@/components/RequestList'
 
 const config: QueueConfig = {
-  title: '경리 대기',
-  subtitle: '회계 처리 및 고객 청구가 필요한 구매 건입니다.',
+  title: 'Bookkeeping Queue',
+  subtitle: 'Purchases that need accounting or customer billing.',
   scope: 'all',
   baseStatusFilter: ['awaiting_bookkeeping', 'accounting_recorded'],
   columnSet: 'bookkeeping',

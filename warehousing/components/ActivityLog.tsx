@@ -11,7 +11,7 @@ const supabase = createClient(
 
 function formatTime(iso: string) {
   const d = new Date(iso)
-  return d.toLocaleString('ko-KR', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 export default function ActivityLog({ purchaseRequestId, refreshKey }: { purchaseRequestId: string; refreshKey?: number }) {
@@ -32,11 +32,11 @@ export default function ActivityLog({ purchaseRequestId, refreshKey }: { purchas
 
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold text-ink">진행 이력</h3>
+      <h3 className="text-sm font-semibold text-ink">Activity History</h3>
       {loading ? (
-        <p className="text-sm text-ink-faint">불러오는 중…</p>
+        <p className="text-sm text-ink-faint">Loading...</p>
       ) : entries.length === 0 ? (
-        <p className="text-sm text-ink-faint">아직 기록이 없습니다.</p>
+        <p className="text-sm text-ink-faint">No activity recorded yet.</p>
       ) : (
         <ul className="space-y-1.5">
           {entries.map(e => (

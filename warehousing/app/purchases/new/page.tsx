@@ -99,8 +99,7 @@ function htmlToText(html: string) {
 }
 
 export default function NewPurchasePage() {
-  const { user, role, locale } = useAuth()
-  const isKo = locale === 'ko'
+  const { user, role } = useAuth()
   const fileInput = useRef<HTMLInputElement>(null)
 
   const [companyId, setCompanyId] = useState<CompanyId>('afs')
@@ -221,10 +220,8 @@ export default function NewPurchasePage() {
       .filter(value => value !== undefined).length
     const warning = suggestion.warnings.length ? ` ${suggestion.warnings.join(' ')}` : ''
     setParseMessage(suggestion.parserId
-      ? (isKo
-          ? `${suggestion.parserId.toUpperCase()} 파서가 로컬에서 ${extracted}개 주요 필드를 제안했습니다.${warning}`
-          : `${suggestion.parserId.toUpperCase()} parser suggested ${extracted} key fields locally.${warning}`)
-      : (isKo ? `지원되는 업체 파서를 찾지 못했습니다. 수동 입력은 계속 가능합니다.${warning}` : `No supported vendor parser matched. Manual entry remains available.${warning}`))
+      ? `${suggestion.parserId.toUpperCase()} parser suggested ${extracted} key fields locally.${warning}`
+      : `No supported vendor parser matched. Manual entry remains available.${warning}`)
   }
 
   function parseInput(input: PurchaseParseInput) {
@@ -243,8 +240,8 @@ export default function NewPurchasePage() {
         if (text) parts.push(text)
       } catch (caught) {
         setError(caught instanceof Error
-          ? `${isKo ? '로컬 OCR 실패' : 'Local OCR failed'}: ${caught.message}`
-          : (isKo ? '로컬 OCR에 실패했습니다. 수동 입력은 계속 가능합니다.' : 'Local OCR failed. Manual entry remains available.'))
+          ? `Local OCR failed: ${caught.message}`
+          : 'Local OCR failed. Manual entry remains available.')
       }
     }
     setOcrProgress(null)
@@ -253,7 +250,7 @@ export default function NewPurchasePage() {
       setRecognizedText(text)
       parseInput({ ocrText: text })
     } else {
-      setParseMessage(isKo ? '이미지는 첨부했지만 OCR 텍스트를 찾지 못했습니다. 수동 입력은 계속 가능합니다.' : 'The image was attached, but OCR found no text. Manual entry remains available.')
+      setParseMessage('The image was attached, but OCR found no text. Manual entry remains available.')
     }
   }
 
@@ -271,14 +268,14 @@ export default function NewPurchasePage() {
     if (html) parseInput({ html })
     else if (plain) parseInput({ text: plain })
     else if (acceptedFiles.length) await runOcr(acceptedFiles)
-    if (!files.length && !plain && !html) setError(isKo ? '붙여넣을 수 있는 이미지나 텍스트가 없습니다.' : 'No supported image or text was found on the clipboard.')
+    if (!files.length && !plain && !html) setError('No supported image or text was found on the clipboard.')
   }
 
   async function readClipboard() {
     setClipboardBusy(true)
     setError(null)
     try {
-      if (!navigator.clipboard?.read) throw new Error(isKo ? '이 브라우저는 직접 클립보드 읽기를 지원하지 않습니다. Ctrl+V를 사용해 주세요.' : 'Direct clipboard reading is not supported. Use Ctrl+V instead.')
+      if (!navigator.clipboard?.read) throw new Error('Direct clipboard reading is not supported. Use Ctrl+V instead.')
       const clipboardItems = await navigator.clipboard.read()
       const files: File[] = []
       const htmlParts: string[] = []
@@ -300,9 +297,9 @@ export default function NewPurchasePage() {
       if (htmlParts.length) parseInput({ html: htmlParts.join('\n') })
       else if (textParts.length) parseInput({ text: textParts.join('\n') })
       else if (acceptedFiles.length) await runOcr(acceptedFiles)
-      if (!acceptedFiles.length && !textParts.length && !htmlParts.length) throw new Error(isKo ? '지원되는 클립보드 내용이 없습니다.' : 'No supported clipboard content was found.')
+      if (!acceptedFiles.length && !textParts.length && !htmlParts.length) throw new Error('No supported clipboard content was found.')
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : (isKo ? '클립보드를 읽지 못했습니다.' : 'Could not read the clipboard.'))
+      setError(caught instanceof Error ? caught.message : 'Could not read the clipboard.')
     } finally {
       setClipboardBusy(false)
     }
@@ -342,7 +339,7 @@ export default function NewPurchasePage() {
 
     const card = cardLast4.trim()
     if (card && !/^\d{4}$/.test(card)) {
-      setError(isKo ? '카드 끝 4자리는 숫자 4자리여야 합니다.' : 'Card last 4 must contain exactly four digits.')
+      setError('Card last 4 must contain exactly four digits.')
       setSaving(false)
       return
     }
@@ -352,20 +349,18 @@ export default function NewPurchasePage() {
       if (suggestion && line.classification !== 'unclassified') {
         const selectedId = line.classification === 'existing' ? line.itemId : null
         if (!selectedId || selectedId !== suggestion.id) {
-          setError(isKo
-            ? `${line.vendorSku}는 이미 “${suggestion.name}” 품목에 연결되어 있습니다. 제안 품목을 선택하거나 미분류로 저장해 주세요.`
-            : `${line.vendorSku} is already linked to “${suggestion.name}”. Use the suggested Item or leave the line unclassified.`)
+          setError(`${line.vendorSku} is already linked to “${suggestion.name}”. Use the suggested Item or leave the line unclassified.`)
           setSaving(false)
           return
         }
       }
       if (line.classification === 'existing' && !line.itemId) {
-        setError(isKo ? '기존 품목 연결을 선택한 행에서 품목을 골라 주세요.' : 'Choose an Item for every line marked “Link existing”.')
+        setError('Choose an Item for every line marked “Link existing”.')
         setSaving(false)
         return
       }
       if (line.classification === 'new' && !line.newItemName.trim()) {
-        setError(isKo ? '새 품목 이름을 입력해 주세요.' : 'Enter a name for every new Item.')
+        setError('Enter a name for every new Item.')
         setSaving(false)
         return
       }
@@ -393,7 +388,7 @@ export default function NewPurchasePage() {
     }).select('id,purchase_number').single()
 
     if (purchaseError || !purchase) {
-      setError(purchaseError?.message ?? (isKo ? '구매 임시저장을 만들지 못했습니다.' : 'Could not create the purchase draft.'))
+      setError(purchaseError?.message ?? 'Could not create the purchase draft.')
       setSaving(false)
       return
     }
@@ -473,30 +468,30 @@ export default function NewPurchasePage() {
 
   if (!role || role === 'none') return null
   if (role !== 'purchasing' && role !== 'admin') {
-    return <div className="p-8 text-sm text-ink-muted">{isKo ? '구매 담당자 권한이 필요합니다.' : 'Purchasing access is required.'}</div>
+    return <div className="p-8 text-sm text-ink-muted">Purchasing access is required.</div>
   }
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
       <div>
-        <h1 className="text-xl font-bold text-ink">{isKo ? '새 구매 등록' : 'New Purchase'}</h1>
+        <h1 className="text-xl font-bold text-ink">New Purchase</h1>
         <p className="text-sm text-ink-faint mt-1">
-          {isKo ? '주문 정보나 스크린샷을 붙여넣고, 제안된 내용을 검토한 뒤 임시저장하세요.' : 'Paste order information or a screenshot, review the suggestions, and save a draft.'}
+          Paste order information or a screenshot, review the suggestions, and save a draft.
         </p>
       </div>
 
       <section className="bg-white rounded-2xl border border-line-soft p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-ink">1. {isKo ? '클립보드 / 첨부' : 'Clipboard / Attachments'}</h2>
-            <p className="text-xs text-ink-faint mt-1">{isKo ? '붙여넣은 HTML과 텍스트는 분석 후 저장하지 않습니다.' : 'Pasted HTML and text are parsed transiently and are not stored.'}</p>
+            <h2 className="text-sm font-semibold text-ink">1. Clipboard / Attachments</h2>
+            <p className="text-xs text-ink-faint mt-1">Pasted HTML and text are parsed transiently and are not stored.</p>
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={readClipboard} disabled={clipboardBusy} className="px-3 py-1.5 text-xs text-white bg-ink rounded-lg hover:bg-ink/90 disabled:bg-ink-faint">
-              {clipboardBusy ? (isKo ? '읽는 중…' : 'Reading...') : (isKo ? '클립보드에서 붙여넣기' : 'Paste from Clipboard')}
+              {clipboardBusy ? 'Reading...' : 'Paste from Clipboard'}
             </button>
             <button type="button" onClick={() => fileInput.current?.click()} className="px-3 py-1.5 text-xs text-ink-muted border border-line rounded-lg hover:bg-pill">
-              {isKo ? '파일 선택' : 'Choose Files'}
+              Choose Files
             </button>
             <input ref={fileInput} type="file" multiple accept="image/*,application/pdf" className="hidden" onChange={async event => {
               const accepted = appendFiles(Array.from(event.target.files ?? []))
@@ -508,8 +503,8 @@ export default function NewPurchasePage() {
 
         <div onPaste={handlePaste} tabIndex={0} className="min-h-32 border-2 border-dashed border-line rounded-xl flex flex-col items-center justify-center text-center p-6 outline-none focus:border-ink cursor-text">
           <div className="text-2xl mb-2">📋</div>
-          <div className="text-sm font-medium text-ink">{isKo ? '여기를 클릭하고 Ctrl+V' : 'Click here and press Ctrl+V'}</div>
-          <div className="text-xs text-ink-faint mt-1">{isKo ? '주문 텍스트, HTML, 이미지 또는 스크린샷' : 'Order text, HTML, image, or screenshot'}</div>
+          <div className="text-sm font-medium text-ink">Click here and press Ctrl+V</div>
+          <div className="text-xs text-ink-faint mt-1">Order text, HTML, image, or screenshot</div>
         </div>
 
         {parseMessage && <div className="text-xs text-signal-pos bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">{parseMessage}</div>}
@@ -517,7 +512,7 @@ export default function NewPurchasePage() {
         {ocrProgress && (
           <div className="space-y-1">
             <div className="flex justify-between text-xs text-ink-muted">
-              <span>{isKo ? '무료 로컬 OCR 실행 중' : 'Running free local OCR'} · {ocrProgress.fileName} · {ocrProgress.status}</span>
+              <span>Running free local OCR · {ocrProgress.fileName} · {ocrProgress.status}</span>
               <span>{Math.round(ocrProgress.progress * 100)}%</span>
             </div>
             <div className="h-2 bg-pill rounded-full overflow-hidden"><div className="h-full bg-signal-pos transition-all" style={{ width: `${Math.max(2, ocrProgress.progress * 100)}%` }} /></div>
@@ -526,7 +521,7 @@ export default function NewPurchasePage() {
 
         {recognizedText && (
           <details className="border border-line-soft rounded-lg px-3 py-2">
-            <summary className="text-xs font-semibold text-ink-muted cursor-pointer">{isKo ? 'OCR 인식 텍스트 확인' : 'Review OCR text'}</summary>
+            <summary className="text-xs font-semibold text-ink-muted cursor-pointer">Review OCR text</summary>
             <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-xs text-ink-muted">{recognizedText}</pre>
           </details>
         )}
@@ -544,7 +539,7 @@ export default function NewPurchasePage() {
                   <option value="screenshot">Screenshot</option>
                   <option value="other">Other</option>
                 </select>
-                <button type="button" onClick={() => setAttachments(current => current.filter(value => value.key !== attachment.key))} className="text-xs text-ink-faint hover:text-signal-neg">{isKo ? '제거' : 'Remove'}</button>
+                <button type="button" onClick={() => setAttachments(current => current.filter(value => value.key !== attachment.key))} className="text-xs text-ink-faint hover:text-signal-neg">Remove</button>
               </div>
             ))}
           </div>
@@ -552,49 +547,49 @@ export default function NewPurchasePage() {
       </section>
 
       <section className="bg-white rounded-2xl border border-line-soft p-6 space-y-5">
-        <h2 className="text-sm font-semibold text-ink">2. {isKo ? '구매 정보 검토' : 'Review Purchase Details'}</h2>
+        <h2 className="text-sm font-semibold text-ink">2. Review Purchase Details</h2>
         <div className="grid md:grid-cols-3 gap-4">
-          <Field label={isKo ? '회사' : 'Company'}>
+          <Field label="Company">
             <select value={companyId} onChange={event => setCompanyId(event.target.value as CompanyId)} className={inputClass}>{COMPANIES.map(company => <option key={company.id} value={company.id}>{company.label}</option>)}</select>
           </Field>
-          <Field label={isKo ? '구매처' : 'Vendor'}>
+          <Field label="Vendor">
             <input value={vendorName} onChange={event => setVendorName(event.target.value)} className={inputClass} placeholder="Amazon" />
           </Field>
-          <Field label={isKo ? '주문일' : 'Order Date'}>
+          <Field label="Order Date">
             <input type="date" value={orderDate} onChange={event => setOrderDate(event.target.value)} className={inputClass} />
           </Field>
-          <Field label={isKo ? '주문번호' : 'Order Number'}>
+          <Field label="Order Number">
             <input value={orderNumber} onChange={event => setOrderNumber(event.target.value)} className={inputClass} />
           </Field>
-          <Field label={isKo ? '위치' : 'Location'}>
-            <select value={locationId} onChange={event => setLocationId(event.target.value)} className={inputClass}><option value="">{isKo ? '선택' : 'Select'}</option>{locations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}</select>
+          <Field label="Location">
+            <select value={locationId} onChange={event => setLocationId(event.target.value)} className={inputClass}><option value="">Select</option>{locations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}</select>
           </Field>
-          <Field label={isKo ? '분류' : 'Category'}>
-            <select value={categoryId} onChange={event => setCategoryId(event.target.value)} className={inputClass}><option value="">{isKo ? '선택' : 'Select'}</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select>
+          <Field label="Category">
+            <select value={categoryId} onChange={event => setCategoryId(event.target.value)} className={inputClass}><option value="">Select</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select>
           </Field>
-          <Field label={isKo ? '이메일 설명' : 'Email Description'} className="md:col-span-2">
+          <Field label="Email Description" className="md:col-span-2">
             <input value={description} onChange={event => setDescription(event.target.value)} className={inputClass} placeholder="Office Supplies" />
           </Field>
-          <Field label={isKo ? '배송지 인식 텍스트' : 'Recognized Shipping / Location'}>
-            <input value={shippingLocationText} onChange={event => setShippingLocationText(event.target.value)} className={inputClass} placeholder={isKo ? 'OCR/주문 페이지에서 인식된 배송지' : 'Shipping location recognized from the order'} />
+          <Field label="Recognized Shipping / Location">
+            <input value={shippingLocationText} onChange={event => setShippingLocationText(event.target.value)} className={inputClass} placeholder="Shipping location recognized from the order" />
           </Field>
-          <Field label={isKo ? '결제수단' : 'Payment Method'}>
+          <Field label="Payment Method">
             <select value={paymentMethodId} onChange={event => {
               const nextId = event.target.value
               setPaymentMethodId(nextId)
               const method = paymentMethods.find(value => value.id === nextId)
               const last4 = method?.label.match(/(\d{4})(?!.*\d)/)?.[1]
               if (last4) setCardLast4(current => current || last4)
-            }} className={inputClass}><option value="">{isKo ? '선택' : 'Select'}</option>{paymentMethods.map(method => <option key={method.id} value={method.id}>{method.label}</option>)}</select>
+            }} className={inputClass}><option value="">Select</option>{paymentMethods.map(method => <option key={method.id} value={method.id}>{method.label}</option>)}</select>
           </Field>
-          <Field label={isKo ? '소계' : 'Subtotal'}><MoneyInput value={subtotal} onChange={setSubtotal} /></Field>
-          <Field label={isKo ? '세금' : 'Tax'}><MoneyInput value={tax} onChange={setTax} /></Field>
-          <Field label={isKo ? '배송비' : 'Shipping'}><MoneyInput value={shipping} onChange={setShipping} /></Field>
-          <Field label={isKo ? '합계' : 'Total'}><MoneyInput value={total} onChange={setTotal} /></Field>
-          <Field label={isKo ? '통화' : 'Currency'}>
+          <Field label="Subtotal"><MoneyInput value={subtotal} onChange={setSubtotal} /></Field>
+          <Field label="Tax"><MoneyInput value={tax} onChange={setTax} /></Field>
+          <Field label="Shipping"><MoneyInput value={shipping} onChange={setShipping} /></Field>
+          <Field label="Total"><MoneyInput value={total} onChange={setTotal} /></Field>
+          <Field label="Currency">
             <select value={currency} onChange={event => setCurrency(event.target.value as Currency)} className={inputClass}><option value="CAD">CAD</option><option value="USD">USD</option></select>
           </Field>
-          <Field label={isKo ? '카드 끝 4자리' : 'Card Last 4'}>
+          <Field label="Card Last 4">
             <input inputMode="numeric" maxLength={4} value={cardLast4} onChange={event => setCardLast4(event.target.value.replace(/\D/g, '').slice(0, 4))} className={inputClass} placeholder="9862" />
           </Field>
         </div>
@@ -603,10 +598,10 @@ export default function NewPurchasePage() {
       <section className="bg-white rounded-2xl border border-line-soft p-6 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-ink">3. {isKo ? '구매 품목' : 'Purchase Lines'}</h2>
-            <p className="text-xs text-ink-faint mt-1">{isKo ? '품목 연결은 선택 사항이며 자동 병합되지 않습니다.' : 'Item classification is optional and never merged automatically.'}</p>
+            <h2 className="text-sm font-semibold text-ink">3. Purchase Lines</h2>
+            <p className="text-xs text-ink-faint mt-1">Item classification is optional and never merged automatically.</p>
           </div>
-          <button type="button" onClick={() => setLines(current => [...current, emptyLine()])} className="px-3 py-1.5 text-xs text-ink-muted border border-line rounded-lg hover:bg-pill">+ {isKo ? '품목 추가' : 'Add Line'}</button>
+          <button type="button" onClick={() => setLines(current => [...current, emptyLine()])} className="px-3 py-1.5 text-xs text-ink-muted border border-line rounded-lg hover:bg-pill">+ Add Line</button>
         </div>
 
         <div className="space-y-4">
@@ -615,42 +610,42 @@ export default function NewPurchasePage() {
             return (
               <div key={line.key} className="border border-line-soft rounded-xl p-4 space-y-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-ink-muted">{isKo ? '품목' : 'Line'} {index + 1}</span>
-                  {lines.length > 1 && <button type="button" onClick={() => setLines(current => current.filter(value => value.key !== line.key))} className="text-xs text-ink-faint hover:text-signal-neg">{isKo ? '삭제' : 'Remove'}</button>}
+                  <span className="text-xs font-semibold text-ink-muted">Line {index + 1}</span>
+                  {lines.length > 1 && <button type="button" onClick={() => setLines(current => current.filter(value => value.key !== line.key))} className="text-xs text-ink-faint hover:text-signal-neg">Remove</button>}
                 </div>
                 <div className="grid md:grid-cols-4 gap-3">
-                  <Field label={isKo ? '원 상품명' : 'Raw Vendor Product Name'} className="md:col-span-2"><input value={line.rawVendorProductName} onChange={event => patchLine(line.key, { rawVendorProductName: event.target.value })} className={inputClass} /></Field>
+                  <Field label="Raw Vendor Product Name" className="md:col-span-2"><input value={line.rawVendorProductName} onChange={event => patchLine(line.key, { rawVendorProductName: event.target.value })} className={inputClass} /></Field>
                   <Field label="SKU / ASIN"><input value={line.vendorSku} onChange={event => patchLine(line.key, { vendorSku: event.target.value })} className={inputClass} /></Field>
-                  <Field label={isKo ? '상품 URL' : 'Product URL'}><input type="url" value={line.productUrl} onChange={event => patchLine(line.key, { productUrl: event.target.value })} className={inputClass} /></Field>
-                  <Field label={isKo ? '수량' : 'Quantity'}><input type="number" min="0" step="0.001" value={line.quantity} onChange={event => patchLine(line.key, { quantity: event.target.value })} className={inputClass} /></Field>
-                  <Field label={isKo ? '구매 당시 단가' : 'Historical Unit Price'}><input type="number" min="0" step="0.01" value={line.unitPrice} onChange={event => patchLine(line.key, { unitPrice: event.target.value })} className={inputClass} /></Field>
-                  <Field label={isKo ? '라인 합계' : 'Line Total'}><input type="number" min="0" step="0.01" value={line.lineTotal} onChange={event => patchLine(line.key, { lineTotal: event.target.value })} className={inputClass} /></Field>
+                  <Field label="Product URL"><input type="url" value={line.productUrl} onChange={event => patchLine(line.key, { productUrl: event.target.value })} className={inputClass} /></Field>
+                  <Field label="Quantity"><input type="number" min="0" step="0.001" value={line.quantity} onChange={event => patchLine(line.key, { quantity: event.target.value })} className={inputClass} /></Field>
+                  <Field label="Historical Unit Price"><input type="number" min="0" step="0.01" value={line.unitPrice} onChange={event => patchLine(line.key, { unitPrice: event.target.value })} className={inputClass} /></Field>
+                  <Field label="Line Total"><input type="number" min="0" step="0.01" value={line.lineTotal} onChange={event => patchLine(line.key, { lineTotal: event.target.value })} className={inputClass} /></Field>
                 </div>
 
                 {suggestion && (
                   <div className="flex items-center justify-between bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
-                    <span className="text-xs text-ink">{isKo ? '정확한 업체 SKU 일치:' : 'Exact vendor SKU match:'} <strong>{suggestion.name}</strong></span>
-                    <button type="button" onClick={() => patchLine(line.key, { classification: 'existing', itemId: suggestion.id })} className="text-xs font-semibold text-signal-pos hover:underline">{isKo ? '이 품목 연결' : 'Link this Item'}</button>
+                    <span className="text-xs text-ink">Exact vendor SKU match: <strong>{suggestion.name}</strong></span>
+                    <button type="button" onClick={() => patchLine(line.key, { classification: 'existing', itemId: suggestion.id })} className="text-xs font-semibold text-signal-pos hover:underline">Link this Item</button>
                   </div>
                 )}
 
                 <div className="grid md:grid-cols-3 gap-3">
-                  <Field label={isKo ? '카탈로그 분류' : 'Catalog Classification'}>
+                  <Field label="Catalog Classification">
                     <select value={line.classification} onChange={event => patchLine(line.key, { classification: event.target.value as Classification, itemId: '', newItemName: '' })} className={inputClass}>
-                      <option value="unclassified">{isKo ? '미분류로 유지' : 'Leave unclassified'}</option>
-                      <option value="existing">{isKo ? '기존 품목 연결' : 'Link existing Item'}</option>
-                      <option value="new">{isKo ? '새 품목 생성' : 'Create new Item'}</option>
+                      <option value="unclassified">Leave unclassified</option>
+                      <option value="existing">Link existing Item</option>
+                      <option value="new">Create new Item</option>
                     </select>
                   </Field>
                   {line.classification === 'existing' && (
-                    <Field label={isKo ? '기존 품목' : 'Existing Item'} className="md:col-span-2">
-                      <select value={line.itemId} onChange={event => patchLine(line.key, { itemId: event.target.value })} className={inputClass}><option value="">{isKo ? '선택' : 'Select'}</option>{items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+                    <Field label="Existing Item" className="md:col-span-2">
+                      <select value={line.itemId} onChange={event => patchLine(line.key, { itemId: event.target.value })} className={inputClass}><option value="">Select</option>{items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
                     </Field>
                   )}
                   {line.classification === 'new' && (
                     <>
-                      <Field label={isKo ? '새 품목명' : 'New Item Name'}><input value={line.newItemName} onChange={event => patchLine(line.key, { newItemName: event.target.value })} className={inputClass} /></Field>
-                      <Field label={isKo ? '이미지 URL (선택)' : 'Image URL (optional)'}><input type="url" value={line.newItemImageUrl} onChange={event => patchLine(line.key, { newItemImageUrl: event.target.value })} className={inputClass} /></Field>
+                      <Field label="New Item Name"><input value={line.newItemName} onChange={event => patchLine(line.key, { newItemName: event.target.value })} className={inputClass} /></Field>
+                      <Field label="Image URL (optional)"><input type="url" value={line.newItemImageUrl} onChange={event => patchLine(line.key, { newItemImageUrl: event.target.value })} className={inputClass} /></Field>
                     </>
                   )}
                 </div>
@@ -662,20 +657,20 @@ export default function NewPurchasePage() {
 
       <section className="bg-white rounded-2xl border border-line-soft p-6 space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-ink">4. {isKo ? '이메일 미리보기' : 'Email Preview'}</h2>
-          <span className="text-xs text-ink-faint">{isKo ? '이번 단계에서는 전송되지 않습니다' : 'Sending is not enabled in this milestone'}</span>
+          <h2 className="text-sm font-semibold text-ink">4. Email Preview</h2>
+          <span className="text-xs text-ink-faint">Sending is not enabled in this milestone</span>
         </div>
         <div className="border border-line-soft rounded-xl overflow-hidden">
           <div className="bg-pill px-4 py-3 text-sm font-semibold text-ink break-words">{emailSubject}</div>
           <pre className="p-4 text-sm text-ink whitespace-pre-wrap font-sans">{emailBody}</pre>
-          {attachments.length > 0 && <div className="px-4 py-3 border-t border-line-soft text-xs text-ink-muted">{attachments.length} {isKo ? '개 첨부 예정' : 'attachment(s) ready'}</div>}
+          {attachments.length > 0 && <div className="px-4 py-3 border-t border-line-soft text-xs text-ink-muted">{attachments.length} attachment(s) ready</div>}
         </div>
       </section>
 
       {error && <div className="bg-red-50 border border-red-200 text-signal-neg text-sm rounded-lg px-4 py-3 whitespace-pre-wrap">{error}</div>}
       {saved && (
         <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 text-sm text-ink">
-          <div className="font-semibold">{isKo ? '임시저장 완료' : 'Draft saved'}: {saved.purchaseNumber}</div>
+          <div className="font-semibold">Draft saved: {saved.purchaseNumber}</div>
           <div className="text-xs text-ink-muted mt-1">ID: {saved.id}</div>
           {saved.warnings.length > 0 && <ul className="list-disc ml-5 mt-2 text-xs text-amber-700">{saved.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
         </div>
@@ -683,7 +678,7 @@ export default function NewPurchasePage() {
 
       <div className="flex justify-end">
         <button type="button" onClick={saveDraft} disabled={saving} className="px-5 py-2.5 text-sm text-white bg-ink rounded-lg hover:bg-ink/90 disabled:bg-ink-faint">
-          {saving ? (isKo ? '임시저장 중…' : 'Saving Draft...') : (isKo ? '구매 임시저장' : 'Save Purchase Draft')}
+          {saving ? 'Saving Draft...' : 'Save Purchase Draft'}
         </button>
       </div>
     </div>

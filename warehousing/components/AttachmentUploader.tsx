@@ -81,7 +81,7 @@ export default function AttachmentUploader({ purchaseRequestId, fileType, label,
     <div className="space-y-2">
       <label className="block text-xs font-semibold text-ink-muted">{label}</label>
       {attachments.length === 0 ? (
-        <p className="text-sm text-ink-faint">첨부된 파일이 없습니다.</p>
+        <p className="text-sm text-ink-faint">No files attached.</p>
       ) : (
         <ul className="space-y-1">
           {attachments.map(a => (
@@ -91,7 +91,7 @@ export default function AttachmentUploader({ purchaseRequestId, fileType, label,
               </a>
               {editable && (
                 <button onClick={() => handleDelete(a)} className="text-xs text-ink-faint hover:text-signal-neg shrink-0 ml-2">
-                  삭제
+                  Delete
                 </button>
               )}
             </li>
@@ -101,7 +101,7 @@ export default function AttachmentUploader({ purchaseRequestId, fileType, label,
       {editable && (
         <div>
           <input type="file" onChange={handleUpload} disabled={uploading} className="text-sm text-ink-muted" />
-          {uploading && <p className="text-xs text-ink-faint">업로드 중…</p>}
+          {uploading && <p className="text-xs text-ink-faint">Uploading...</p>}
           {error && <p className="text-xs text-signal-neg">{error}</p>}
         </div>
       )}

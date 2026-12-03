@@ -26,7 +26,7 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center text-ink-faint text-sm">
-        불러오는 중…
+        Loading...
       </div>
     )
   }
@@ -43,9 +43,9 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
     return (
       <div className="flex-1 flex items-center justify-center p-6">
         <div className="max-w-sm text-center space-y-2">
-          <div className="text-ink font-semibold">아직 접근 권한이 없습니다</div>
+          <div className="text-ink font-semibold">You do not have access yet</div>
           <p className="text-sm text-ink-muted">
-            AFS Warehousing 이용 권한이 필요합니다. 관리자에게 문의해 주세요.
+            You need access to AFS Warehousing. Contact an administrator.
           </p>
           <p className="text-xs text-ink-faint">{user.email}</p>
         </div>

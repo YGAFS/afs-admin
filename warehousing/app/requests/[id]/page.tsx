@@ -48,8 +48,8 @@ export default function RequestDetailPage() {
     setLoading(false)
   }
 
-  if (loading) return <div className="p-8 text-sm text-ink-faint">불러오는 중…</div>
-  if (notFound || !req || !role || role === 'none') return <div className="p-8 text-sm text-ink-muted">요청을 찾을 수 없습니다.</div>
+  if (loading) return <div className="p-8 text-sm text-ink-faint">Loading...</div>
+  if (notFound || !req || !role || role === 'none') return <div className="p-8 text-sm text-ink-muted">Request not found.</div>
 
   const sections = visibleSections(role, req)
   const isOwner = req.requested_by_email === user?.email
@@ -58,7 +58,7 @@ export default function RequestDetailPage() {
   // A requester may only look at their own requests — everything else on
   // this page is empty/blank for them if they try another id directly.
   if (role === 'requester' && !isOwner) {
-    return <div className="p-8 text-sm text-ink-muted">본인이 작성한 요청만 볼 수 있습니다.</div>
+    return <div className="p-8 text-sm text-ink-muted">You can only view requests you submitted.</div>
   }
 
   const nextAction = computeNextAction(req)
@@ -91,7 +91,7 @@ export default function RequestDetailPage() {
     if (blockedReason) { setShowValidation(true); setError(blockedReason); return }
     setError(null)
     await supabase.from('purchase_requests').update({ ...draft, status: 'submitted', submitted_at: new Date().toISOString() }).eq('id', id)
-    await logActivity(id, user?.email ?? '', 'resubmitted', `${user?.email}님이 추가 정보를 입력하고 재제출했습니다`)
+    await logActivity(id, user?.email ?? '', 'resubmitted', `${user?.email} provided additional information and resubmitted the request`)
     setActivityKey(k => k + 1)
     load()
   }
@@ -106,13 +106,13 @@ export default function RequestDetailPage() {
         <h1 className="text-xl font-bold text-ink">{req.item_name}</h1>
         <p className="text-sm text-ink-muted mt-1">
           {req.requested_by_email} · {req.company_id.toUpperCase()}
-          {req.needed_by_date && ` · 필요일 ${req.needed_by_date}`}
+          {req.needed_by_date && ` · Needed by ${req.needed_by_date}`}
         </p>
       </div>
 
       {nextAction && (
         <div className="bg-pill rounded-lg px-4 py-3 text-sm text-ink">
-          <span className="font-semibold">다음 단계:</span> {nextAction.label}
+          <span className="font-semibold">Next step:</span> {nextAction.label}
         </div>
       )}
 
@@ -123,10 +123,10 @@ export default function RequestDetailPage() {
       {sections.requestDetails && (
         <div className="bg-white rounded-2xl border border-line-soft p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-ink">요청 상세</h2>
+            <h2 className="text-sm font-semibold text-ink">Request Details</h2>
             {canEditDetails && (
               <button onClick={saveRequestDetails} className="text-xs text-white bg-ink px-3 py-1.5 rounded-lg hover:bg-ink/90">
-                변경사항 저장
+                Save Changes
               </button>
             )}
           </div>
@@ -140,14 +140,14 @@ export default function RequestDetailPage() {
           <AttachmentUploader
             purchaseRequestId={req.id}
             fileType="photo"
-            label="사진 / 참고 파일"
+            label="Photos / Reference Files"
             editable={canEditDetails}
             uploadedBy={user?.email ?? ''}
           />
           {canEditDetails && req.status === 'more_info_requested' && (
             <div className="flex justify-end border-t border-line-soft pt-4">
               <button onClick={resubmit} className="px-4 py-2 text-sm text-white bg-ink rounded-lg hover:bg-ink/90">
-                재제출
+                Resubmit
               </button>
             </div>
           )}

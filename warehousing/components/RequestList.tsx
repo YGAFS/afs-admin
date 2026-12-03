@@ -92,48 +92,48 @@ export default function RequestList({ config, role, userEmail }: Props) {
       <div className="flex items-center gap-3 mb-4">
         {!config.baseStatusFilter && (
           <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as PurchaseStatus | 'all')} className="border border-line rounded-lg px-3 py-1.5 text-sm">
-            <option value="all">전체 상태</option>
+            <option value="all">All Statuses</option>
             {ALL_STATUSES.map(s => <option key={s} value={s}>{STATUS_BADGE[s].label}</option>)}
           </select>
         )}
         <input
           value={search}
           onChange={e => setSearch(e.target.value)}
-          placeholder="요청번호, 품목, 업체, 주문번호, PO번호, 고객으로 검색"
+          placeholder="Search request number, item, vendor, order number, PO number, or customer"
           className="flex-1 border border-line rounded-lg px-3 py-1.5 text-sm"
         />
       </div>
 
       <div className="bg-white rounded-xl border border-line-soft overflow-hidden overflow-x-auto">
         {loading ? (
-          <div className="p-6 text-sm text-ink-faint">불러오는 중…</div>
+          <div className="p-6 text-sm text-ink-faint">Loading...</div>
         ) : filtered.length === 0 ? (
-          <div className="p-6 text-sm text-ink-faint">해당하는 요청이 없습니다.</div>
+          <div className="p-6 text-sm text-ink-faint">No matching requests found.</div>
         ) : (
           <table className="w-full text-sm min-w-[900px]">
             <thead>
               <tr className="border-b border-line-soft text-left text-xs text-ink-faint uppercase tracking-wide">
-                <th className="px-4 py-2">요청번호</th>
-                <th className="px-4 py-2">품목</th>
+                <th className="px-4 py-2">Request #</th>
+                <th className="px-4 py-2">Item</th>
                 {config.columnSet === 'purchasing' ? (
                   <>
-                    <th className="px-4 py-2">요청자</th>
-                    <th className="px-4 py-2">위치</th>
-                    <th className="px-4 py-2">수량</th>
-                    <th className="px-4 py-2">고객</th>
-                    <th className="px-4 py-2">필요일</th>
+                    <th className="px-4 py-2">Requester</th>
+                    <th className="px-4 py-2">Location</th>
+                    <th className="px-4 py-2">Quantity</th>
+                    <th className="px-4 py-2">Customer</th>
+                    <th className="px-4 py-2">Needed By</th>
                   </>
                 ) : (
                   <>
-                    <th className="px-4 py-2">업체</th>
-                    <th className="px-4 py-2">구매일</th>
-                    <th className="px-4 py-2">합계</th>
-                    <th className="px-4 py-2">고객</th>
+                    <th className="px-4 py-2">Vendor</th>
+                    <th className="px-4 py-2">Order Date</th>
+                    <th className="px-4 py-2">Total</th>
+                    <th className="px-4 py-2">Customer</th>
                     <th className="px-4 py-2">PO</th>
                   </>
                 )}
-                <th className="px-4 py-2">상태</th>
-                <th className="px-4 py-2">해야 할 일</th>
+                <th className="px-4 py-2">Status</th>
+                <th className="px-4 py-2">Next Action</th>
               </tr>
             </thead>
             <tbody>
@@ -162,7 +162,7 @@ export default function RequestList({ config, role, userEmail }: Props) {
                         <td className="px-4 py-2.5 text-ink-muted">{r.order_date ?? '-'}</td>
                         <td className="px-4 py-2.5 text-ink-muted">{r.total != null ? `${r.total} ${r.currency}` : '-'}</td>
                         <td className="px-4 py-2.5 text-ink-muted">{customer?.name ?? '-'}</td>
-                        <td className="px-4 py-2.5 text-ink-muted">{r.po_number ?? (r.po_required === 'yes' ? '대기' : '-')}</td>
+                        <td className="px-4 py-2.5 text-ink-muted">{r.po_number ?? (r.po_required === 'yes' ? 'Pending' : '-')}</td>
                       </>
                     )}
                     <td className="px-4 py-2.5"><span className={`text-xs ${badge.className}`}>{badge.label}</span></td>

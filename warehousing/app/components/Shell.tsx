@@ -11,20 +11,20 @@ const supabase = createClient(
 )
 
 const NAV: { href: string; label: { en: string; ko: string }; roles: Role[] }[] = [
-  { href: '/', label: { en: 'Dashboard', ko: '대시보드' }, roles: ['requester', 'purchasing', 'operations', 'bookkeeping', 'admin'] },
-  { href: '/purchases/new', label: { en: 'New Purchase', ko: '새 구매 등록' }, roles: ['purchasing', 'admin'] },
-  { href: '/requests/new', label: { en: 'New Request', ko: '새 요청 작성' }, roles: ['requester', 'purchasing', 'admin'] },
-  { href: '/requests', label: { en: 'Purchase Requests', ko: '구매 요청' }, roles: ['requester', 'purchasing', 'operations', 'admin'] },
-  { href: '/bookkeeping', label: { en: 'Bookkeeping Queue', ko: '경리 대기' }, roles: ['bookkeeping', 'admin'] },
-  { href: '/admin', label: { en: 'Admin', ko: '관리자' }, roles: ['admin'] },
+  { href: '/', label: { en: 'Dashboard', ko: 'Dashboard' }, roles: ['requester', 'purchasing', 'operations', 'bookkeeping', 'admin'] },
+  { href: '/purchases/new', label: { en: 'New Purchase', ko: 'New Purchase' }, roles: ['purchasing', 'admin'] },
+  { href: '/requests/new', label: { en: 'New Request', ko: 'New Request' }, roles: ['requester', 'purchasing', 'admin'] },
+  { href: '/requests', label: { en: 'Purchase Requests', ko: 'Purchase Requests' }, roles: ['requester', 'purchasing', 'operations', 'admin'] },
+  { href: '/bookkeeping', label: { en: 'Bookkeeping Queue', ko: 'Bookkeeping Queue' }, roles: ['bookkeeping', 'admin'] },
+  { href: '/admin', label: { en: 'Admin', ko: 'Admin' }, roles: ['admin'] },
 ]
 
 const ROLE_LABEL: Record<Role, { en: string; ko: string }> = {
-  requester: { en: 'Requester', ko: '요청자' },
-  purchasing: { en: 'Purchasing', ko: '구매 담당' },
-  operations: { en: 'Operations', ko: '운영/실행' },
-  bookkeeping: { en: 'Bookkeeping', ko: '경리' },
-  admin: { en: 'Admin', ko: '관리자' },
+  requester: { en: 'Requester', ko: 'Requester' },
+  purchasing: { en: 'Purchasing', ko: 'Purchasing' },
+  operations: { en: 'Operations', ko: 'Operations' },
+  bookkeeping: { en: 'Bookkeeping', ko: 'Bookkeeping' },
+  admin: { en: 'Admin', ko: 'Admin' },
 }
 
 export default function Shell({ role }: { role: Role }) {
@@ -42,7 +42,7 @@ export default function Shell({ role }: { role: Role }) {
     if (href === '/') return path === '/'
     if (href === '/purchases/new') return path === '/purchases/new'
     if (href === '/requests/new') return path === '/requests/new'
-    if (href === '/requests') return path === '/requests' || /^\/requests\/[^/]+$/.test(path)
+    if (href === '/requests') return path === '/requests' || (/^\/requests\/[^/]+$/.test(path) && path !== '/requests/new')
     return path === href || path.startsWith(href + '/')
   }
 
@@ -83,7 +83,7 @@ export default function Shell({ role }: { role: Role }) {
           onClick={handleLogout}
           className="w-full text-left px-2 py-1.5 rounded-lg text-xs text-ink-muted hover:bg-pill hover:text-signal-neg transition-colors"
         >
-          {locale === 'ko' ? '로그아웃' : 'Log out'}
+          Log out
         </button>
       </div>
     </aside>

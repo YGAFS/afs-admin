@@ -113,8 +113,8 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       .select('value')
       .eq('key', 'ui_language')
       .maybeSingle()
-      .then(({ data }) => {
-        setLocaleState(data?.value === 'ko' ? 'ko' : DEFAULT_UI_LANGUAGE)
+      .then(() => {
+        setLocaleState(DEFAULT_UI_LANGUAGE)
         setSettingsLoading(false)
       })
   }, [userEmail, loading])
@@ -125,7 +125,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       .from('warehousing_settings')
       .upsert({ key: 'ui_language', value: locale }, { onConflict: 'key' })
     if (error) return false
-    setLocaleState(locale)
+    setLocaleState(DEFAULT_UI_LANGUAGE)
     return true
   }
 

@@ -45,10 +45,10 @@ export default function NewRequestPage() {
       .single()
     setSaving(false)
     if (err || !data) {
-      setError(err?.message ?? (locale === 'ko' ? '저장에 실패했습니다.' : 'Failed to save draft.'))
+      setError(err?.message ?? 'Failed to save draft.')
       return
     }
-    await logActivity(data.id, user?.email ?? '', 'draft_created', locale === 'ko' ? '임시저장으로 요청서 생성' : 'Created request as draft')
+    await logActivity(data.id, user?.email ?? '', 'draft_created', 'Created request as draft')
     router.push(`/requests/${data.id}`)
   }
 
@@ -92,23 +92,23 @@ export default function NewRequestPage() {
       .single()
     setSaving(false)
     if (err || !data) {
-      setError(err?.message ?? (locale === 'ko' ? '제출에 실패했습니다.' : 'Failed to submit request.'))
+      setError(err?.message ?? 'Failed to submit request.')
       return
     }
-    await logActivity(data.id, user?.email ?? '', 'submitted', locale === 'ko' ? `${user?.email}님이 요청서를 제출했습니다` : `${user?.email} submitted the request`)
+    await logActivity(data.id, user?.email ?? '', 'submitted', `${user?.email} submitted the request`)
     router.push(`/requests/${data.id}`)
   }
 
   return (
     <div className="p-6 max-w-3xl">
-      <h1 className="text-xl font-bold text-ink mb-1">{locale === 'ko' ? '새 구매 요청 작성' : 'Create a New Purchase Request'}</h1>
+      <h1 className="text-xl font-bold text-ink mb-1">Create a New Purchase Request</h1>
       <p className="text-sm text-ink-faint mb-6">
-        {locale === 'ko' ? '필요한 정보를 최대한 자세히 입력하면 처리 속도가 빨라집니다.' : 'Add as much detail as you can to help the team process this faster.'}
+        Add as much detail as you can to help the team process this faster.
       </p>
 
       <div className="bg-white rounded-2xl border border-line-soft p-6 space-y-6">
         <div>
-          <label className="block text-xs font-semibold text-ink-muted mb-1">{locale === 'ko' ? '회사' : 'Company'}</label>
+          <label className="block text-xs font-semibold text-ink-muted mb-1">Company</label>
           <select value={companyId} onChange={e => setCompanyId(e.target.value as CompanyId)} className="w-40 border border-line rounded-lg px-3 py-2 text-sm">
             {COMPANIES.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
@@ -126,14 +126,14 @@ export default function NewRequestPage() {
             disabled={saving}
             className="px-4 py-2 text-sm text-ink-muted border border-line bg-white rounded-lg hover:bg-pill transition-colors"
           >
-            {locale === 'ko' ? '임시저장' : 'Save Draft'}
+            Save Draft
           </button>
           <button
             onClick={submit}
             disabled={saving}
             className="px-4 py-2 text-sm text-white bg-ink rounded-lg hover:bg-ink/90 disabled:bg-ink-faint transition-colors"
           >
-            {saving ? (locale === 'ko' ? '처리 중…' : 'Working...') : (locale === 'ko' ? '제출' : 'Submit')}
+            {saving ? 'Working...' : 'Submit'}
           </button>
         </div>
       </div>
