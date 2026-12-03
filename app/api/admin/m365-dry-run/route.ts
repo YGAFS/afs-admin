@@ -19,7 +19,7 @@ async function requireAdmin(req: NextRequest) {
   return !error && data.user?.email?.trim().toLowerCase() === 'admin@afstransco.com'
 }
 
-type LicenseRow = { id: string; account_id: string; display_name: string | null; email_address: string | null; license_plan: string | null; status: string | null; company: string | null; created_date: string | null }
+type LicenseRow = { id: string; account_id: string; display_name: string | null; email_address: string | null; license_plan: string | null; status: string | null; company: string | null; created_date: string | null; notes: string | null }
 
 function userEmails(user: M365User) {
   const aliases = (user.proxyAddresses ?? []).map(value => value.replace(/^smtp:/i, '').trim())
@@ -95,7 +95,7 @@ export async function GET(req: NextRequest) {
     const since = new Date(Date.now() - effectiveDays * 24 * 60 * 60 * 1000)
     const config = graphConfig(company)
     const [localResult, allUsers, skus, audits] = await Promise.all([
-      db().from('licenses').select('id,account_id,display_name,email_address,license_plan,status,company,created_date').eq('company', company).order('account_id'),
+      db().from('licenses').select('id,account_id,display_name,email_address,license_plan,status,company,created_date,notes').eq('company', company).order('account_id'),
       listUsers(company), listSubscribedSkus(company), listDirectoryAudits(since, company),
     ])
     if (localResult.error) throw new Error('Unable to read local license records')
@@ -126,7 +126,7 @@ export async function GET(req: NextRequest) {
       const graphActive = user.accountEnabled !== false && graphPlans.length > 0
       const planStatus = row ? planMatches(row.license_plan, graphPlans) : null
       return {
-        graph_user_id: user.id, email: user.mail ?? user.userPrincipalName ?? null,
+        graph_user_id: user.id, email: email || null,
         graph_name: user.displayName ?? ([user.givenName, user.surname].filter(Boolean).join(' ') || null),
         graph_created_at: user.createdDateTime ?? null, graph_account_enabled: user.accountEnabled ?? null,
         graph_plans: graphPlans, local: row, local_match_count: candidates.length,

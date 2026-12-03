@@ -31,16 +31,19 @@ export async function PATCH(req: NextRequest) {
     const client = db()
     const { data: existing, error: lookupError } = await client
       .from('licenses')
-      .select('id,company,email_address,license_plan')
+      .select('id,company,email_address,license_plan,notes')
       .eq('id', licenseId)
       .maybeSingle()
     if (lookupError) throw new Error(`Unable to read the license record: ${lookupError.message}`)
     if (!existing) return NextResponse.json({ error: 'License record not found' }, { status: 404 })
     if (existing.company !== company) return NextResponse.json({ error: 'License company does not match the selected tenant' }, { status: 400 })
 
+    const operationDate = new Date().toISOString().slice(0, 10)
+    const note = `M365 operation ${operationDate}: Registered plan matched to Microsoft plan (${licensePlan}).`
+    const notes = [existing.notes?.trim(), note].filter(Boolean).join('\n')
     const { data, error } = await client
       .from('licenses')
-      .update({ license_plan: licensePlan })
+      .update({ license_plan: licensePlan, notes })
       .eq('id', licenseId)
       .select('id,email_address,license_plan')
       .single()

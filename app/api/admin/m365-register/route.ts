@@ -38,11 +38,13 @@ export async function POST(req: NextRequest) {
     let next = Math.max(0, ...numbers) + 1
     let accountId = `${prefix}${String(next).padStart(3, '0')}`
     while (used.has(accountId) && next < 100000) { next += 1; accountId = `${prefix}${String(next).padStart(3, '0')}` }
+    const createdDate = body.created_date?.trim() ? body.created_date.trim().slice(0, 10) : new Date().toISOString().slice(0, 10)
+    const operationDate = new Date().toISOString().slice(0, 10)
     const { data, error } = await client.from('licenses').insert({
       account_id: accountId, display_name: body.display_name?.trim() || null, email_address: email,
       account_type: 'Individual', license_plan: body.license_plan?.trim() || null, monthly_cost_cad: 0,
-      status: 'Active', company: allowed, created_date: body.created_date || new Date().toISOString().slice(0, 10),
-      notes: 'Imported from Microsoft 365 comparison',
+      status: 'Active', company: allowed, created_date: createdDate,
+      notes: `M365 operation ${operationDate}: Registered from Microsoft comparison.`,
     }).select('id,account_id,email_address').single()
     if (error) throw new Error(`Unable to register ${allowed} account: ${error.message}`)
     return NextResponse.json({ ok: true, account: data })

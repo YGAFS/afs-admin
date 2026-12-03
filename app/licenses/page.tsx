@@ -938,6 +938,12 @@ function M365SyncView({ company }: { company: string }) {
   const [matchingPlan, setMatchingPlan] = useState(false)
   const [planMatchMessage, setPlanMatchMessage] = useState('')
   const [planMatchFailed, setPlanMatchFailed] = useState(false)
+  const [reconcileTarget, setReconcileTarget] = useState<{ item: M365Comparison; x: number; y: number } | null>(null)
+  const [reconcileTargetEmail, setReconcileTargetEmail] = useState('')
+  const [reconciling, setReconciling] = useState(false)
+  const [reconcileMessage, setReconcileMessage] = useState('')
+  const [reconcileFailed, setReconcileFailed] = useState(false)
+  const [noteOpenId, setNoteOpenId] = useState<string | null>(null)
 
   async function runDryRun() {
     setLoading(true)
@@ -949,6 +955,10 @@ function M365SyncView({ company }: { company: string }) {
   }
 
   const comparisons = data?.comparisons ?? []
+  const databaseOnly = comparisons.filter(item => item.result === 'database_only' && item.local)
+  const switchChoices = comparisons
+    .filter(item => item.result !== 'database_only' && !!item.email && !!item.graph_user_id)
+    .sort((a, b) => (a.email ?? '').localeCompare(b.email ?? ''))
   const sortedAudits = [...(data?.audit_events ?? [])].filter(event => auditFilter === 'all' || event.audit_kind === auditFilter).sort((a, b) => {
     if (auditSort === 'operation') return (a.activityDisplayName ?? '').localeCompare(b.activityDisplayName ?? '')
     if (auditSort === 'target') return (a.targetResources?.[0]?.userPrincipalName ?? a.targetResources?.[0]?.displayName ?? '').localeCompare(b.targetResources?.[0]?.userPrincipalName ?? b.targetResources?.[0]?.displayName ?? '')
@@ -998,13 +1008,46 @@ function M365SyncView({ company }: { company: string }) {
     await runDryRun()
   }
 
+  async function reconcileAccount(action: 'switch' | 'suspend' | 'delete') {
+    const target = reconcileTarget
+    if (!target?.item.local?.id) return
+    if (action === 'switch' && !reconcileTargetEmail) return
+    if (action === 'delete' && !window.confirm(`Delete ${target.item.local.email_address ?? 'this registered account'} from the dashboard?`)) return
+
+    setReconciling(true)
+    setReconcileMessage('')
+    setReconcileFailed(false)
+    const targetAccount = switchChoices.find(item => item.email === reconcileTargetEmail)
+    const result = await hrFetch<{ ok: boolean; account?: { email_address?: string | null; status?: string }; error?: string }>('/api/admin/m365-reconcile', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        action,
+        license_id: target.item.local.id,
+        company,
+        target_email: reconcileTargetEmail,
+        target_display_name: targetAccount?.graph_name,
+        target_plan: targetAccount?.graph_plans?.join(', '),
+      }),
+    })
+    setReconciling(false)
+    setReconcileTarget(null)
+    if (result.error) {
+      setReconcileFailed(true)
+      setReconcileMessage(`Account action failed: ${result.error.message}`)
+      return
+    }
+    const label = action === 'switch' ? `Switched to ${reconcileTargetEmail}.` : action === 'suspend' ? 'Registered account suspended.' : 'Registered account deleted.'
+    setReconcileMessage(label)
+    await runDryRun()
+  }
+
   return (
     <div className="space-y-5">
       <div className="bg-white rounded-xl border border-line p-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-lg font-semibold text-ink">Microsoft 365 Comparison & History</h2>
           <p className="text-sm text-ink-muted mt-1">Comparison of Microsoft accounts and plans in the {company} tenant against the {company} license register.</p>
-          <p className="text-xs text-ink-faint mt-1">Right-click a plan mismatch to match the registered plan to Microsoft.</p>
+          <p className="text-xs text-ink-faint mt-1">Right-click plan mismatches or registered-only accounts to reconcile them.</p>
         </div>
         <div className="flex items-end gap-2">
           <label className="text-xs text-ink-muted">Audit history period
@@ -1021,6 +1064,7 @@ function M365SyncView({ company }: { company: string }) {
       {error && <div className="rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3">{error}</div>}
       {registerMessage && <div className={`rounded-lg border text-sm px-4 py-3 ${registerFailed ? 'bg-red-50 border-red-200 text-red-700' : 'bg-green-50 border-green-200 text-green-700'}`}>{registerMessage}</div>}
       {planMatchMessage && <div className={`rounded-lg border text-sm px-4 py-3 ${planMatchFailed ? 'bg-red-50 border-red-200 text-red-700' : 'bg-green-50 border-green-200 text-green-700'}`}>{planMatchMessage}</div>}
+      {reconcileMessage && <div className={`rounded-lg border text-sm px-4 py-3 ${reconcileFailed ? 'bg-red-50 border-red-200 text-red-700' : 'bg-green-50 border-green-200 text-green-700'}`}>{reconcileMessage}</div>}
       {!data && !loading && !error && <div className="bg-white rounded-xl border border-line p-10 text-center text-sm text-ink-muted">Load Microsoft data to see account comparisons and change history.</div>}
 
       {data && (
@@ -1051,14 +1095,25 @@ function M365SyncView({ company }: { company: string }) {
                   if (item.result === 'microsoft_only') {
                     event.preventDefault()
                     setPlanMatchTarget(null)
+                    setReconcileTarget(null)
                     setRegisterTarget({ item, x: event.clientX, y: event.clientY })
                   } else if (item.result === 'plan_mismatch' && item.local?.id) {
                     event.preventDefault()
                     setRegisterTarget(null)
+                    setReconcileTarget(null)
                     setPlanMatchTarget({ item, x: event.clientX, y: event.clientY })
                   }
                 }} className={item.result === 'microsoft_only' || item.result === 'plan_mismatch' ? 'cursor-context-menu hover:bg-blue-50' : ''}>
-                  <td className="px-4 py-3">{item.email ?? item.local?.email_address ?? '—'}</td>
+                  <td className="px-4 py-3 align-top">
+                    {item.local?.notes?.includes('M365 operation') ? (
+                      <div>
+                        <button type="button" onClick={() => setNoteOpenId(prev => prev === item.local?.id ? null : item.local?.id ?? null)} className="text-left text-blue-700 hover:underline">
+                          {item.email ?? item.local.email_address ?? '—'}
+                        </button>
+                        {noteOpenId === item.local.id && <div className="mt-1 max-w-sm whitespace-pre-wrap rounded-md bg-blue-50 border border-blue-100 px-2 py-1 text-xs text-blue-800">{item.local.notes}</div>}
+                      </div>
+                    ) : (item.email ?? item.local?.email_address ?? '—')}
+                  </td>
                   <td className="px-4 py-3">{item.graph_name ?? item.local?.display_name ?? '—'}</td>
                   <td className="px-4 py-3">{item.graph_plans?.join(', ') || '—'}</td>
                   <td className="px-4 py-3">{item.local?.license_plan ?? '—'}</td>
@@ -1070,13 +1125,67 @@ function M365SyncView({ company }: { company: string }) {
           </div>
 
           <div className="bg-white rounded-xl border border-line overflow-x-auto">
+            <div className="px-5 py-4 border-b border-line">
+              <h3 className="font-semibold text-ink">Registered in dashboard, missing in Microsoft ({databaseOnly.length})</h3>
+              <p className="text-xs text-ink-muted mt-1">Right-click an account to switch it to another account in this tenant, suspend it, or delete it.</p>
+            </div>
+            {databaseOnly.length === 0 ? (
+              <p className="px-5 py-8 text-sm text-ink-muted">No registered-only accounts were found in the latest refresh.</p>
+            ) : (
+              <table className="w-full text-sm min-w-[760px]">
+                <thead className="bg-gray-50 text-xs text-gray-500"><tr>
+                  <th className="px-4 py-3 text-left">Registered email</th><th className="px-4 py-3 text-left">Display name</th>
+                  <th className="px-4 py-3 text-left">Registered plan</th><th className="px-4 py-3 text-left">Status</th><th className="px-4 py-3 text-left">Last operation</th>
+                </tr></thead>
+                <tbody className="divide-y divide-gray-100">
+                  {databaseOnly.map((item, index) => {
+                    const local = item.local!
+                    return <tr key={`${local.id}-${index}`} className="cursor-context-menu hover:bg-blue-50" onContextMenu={event => {
+                      event.preventDefault()
+                      setRegisterTarget(null)
+                      setPlanMatchTarget(null)
+                      setReconcileTarget({ item, x: event.clientX, y: event.clientY })
+                      setReconcileTargetEmail(switchChoices[0]?.email ?? '')
+                    }}>
+                      <td className="px-4 py-3 align-top">
+                        {local.notes?.includes('M365 operation') ? (
+                          <div>
+                            <button type="button" onClick={() => setNoteOpenId(prev => prev === local.id ? null : local.id)} className="text-left text-blue-700 hover:underline">{local.email_address ?? '—'}</button>
+                            {noteOpenId === local.id && <div className="mt-1 max-w-sm whitespace-pre-wrap rounded-md bg-blue-50 border border-blue-100 px-2 py-1 text-xs text-blue-800">{local.notes}</div>}
+                          </div>
+                        ) : (local.email_address ?? '—')}
+                      </td>
+                      <td className="px-4 py-3">{local.display_name ?? '—'}</td>
+                      <td className="px-4 py-3">{local.license_plan ?? '—'}</td>
+                      <td className="px-4 py-3"><Badge label={local.status} color={statusColor(local.status)} /></td>
+                      <td className="px-4 py-3 text-xs text-ink-muted">{local.notes?.split('\n').filter(line => line.startsWith('M365 operation')).at(-1) ?? '—'}</td>
+                    </tr>
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="bg-white rounded-xl border border-line overflow-x-auto">
             <div className="px-5 py-4 border-b border-line flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-ink">Microsoft change history</h3><p className="text-xs text-ink-muted mt-1">Entra audit logs since {dateLabel(data.audit_since)} · duplicates removed</p></div><div className="flex gap-2"><select className="border rounded-lg px-3 py-2 text-sm bg-white" value={auditFilter} onChange={e => setAuditFilter(e.target.value as typeof auditFilter)}><option value="all">All changes</option><option value="license">License changes</option><option value="created">Created accounts</option><option value="deleted">Deleted / deactivated</option><option value="email">Email address changes</option></select><select className="border rounded-lg px-3 py-2 text-sm bg-white" value={auditSort} onChange={e => setAuditSort(e.target.value as typeof auditSort)}><option value="date">Newest first</option><option value="operation">Operation</option><option value="target">Target email</option></select></div></div>
             {sortedAudits.length === 0 ? <p className="px-5 py-8 text-sm text-ink-muted">No matching account changes in this period.</p> : <table className="w-full text-sm min-w-[760px]"><thead className="bg-gray-50 text-xs text-gray-500"><tr><th className="px-4 py-3 text-left">Date</th><th className="px-4 py-3 text-left">Operation</th><th className="px-4 py-3 text-left">Target</th><th className="px-4 py-3 text-left">Initiated by</th></tr></thead><tbody className="divide-y divide-gray-100">{sortedAudits.map((event, index) => <tr key={event.id ?? index}><td className="px-4 py-3 whitespace-nowrap">{dateLabel(event.activityDateTime)}</td><td className="px-4 py-3">{event.activityDisplayName ?? '—'}</td><td className="px-4 py-3">{event.targetResources?.map(target => target.userPrincipalName ?? target.displayName).filter(Boolean).join(', ') || '—'}</td><td className="px-4 py-3">{event.initiatedBy?.user?.userPrincipalName ?? event.initiatedBy?.user?.displayName ?? '—'}</td></tr>)}</tbody></table>}
           </div>
         </>
       )}
-      {registerTarget && <div className="fixed z-50 bg-white border border-line rounded-lg shadow-lg p-1" style={{ left: registerTarget.x, top: registerTarget.y }}><button onClick={registerAccount} disabled={registering} className="px-3 py-2 text-sm rounded-md hover:bg-blue-50 text-blue-700 whitespace-nowrap">{registering ? 'Registering…' : 'Register as AFS account'}</button></div>}
+      {registerTarget && <div className="fixed z-50 bg-white border border-line rounded-lg shadow-lg p-1" style={{ left: registerTarget.x, top: registerTarget.y }}><button onClick={registerAccount} disabled={registering} className="px-3 py-2 text-sm rounded-md hover:bg-blue-50 text-blue-700 whitespace-nowrap">{registering ? 'Registering…' : `Register as ${company} account`}</button></div>}
       {planMatchTarget && <div className="fixed z-50 bg-white border border-line rounded-lg shadow-lg p-1" style={{ left: planMatchTarget.x, top: planMatchTarget.y }}><button onClick={matchPlan} disabled={matchingPlan} className="px-3 py-2 text-sm rounded-md hover:bg-blue-50 text-blue-700 whitespace-nowrap">{matchingPlan ? 'Matching plan…' : `Match registered plan to ${planMatchTarget.item.graph_plans?.join(', ') || 'Microsoft'}`}</button></div>}
+      {reconcileTarget && <div className="fixed z-50 w-72 bg-white border border-line rounded-lg shadow-xl p-2 space-y-2" style={{ left: reconcileTarget.x, top: reconcileTarget.y }}>
+        <div className="px-2 text-xs font-semibold text-ink">Registered-only account</div>
+        <label className="block px-2 text-xs text-ink-muted">Switch to Microsoft account
+          <select className="block mt-1 w-full border rounded-md px-2 py-1.5 text-xs bg-white" value={reconcileTargetEmail} onChange={event => setReconcileTargetEmail(event.target.value)} disabled={reconciling}>
+            <option value="">Select account</option>
+            {switchChoices.map(item => <option key={item.graph_user_id} value={item.email ?? ''}>{item.email} · {item.graph_name ?? 'Unnamed'}</option>)}
+          </select>
+        </label>
+        <button onClick={() => reconcileAccount('switch')} disabled={reconciling || !reconcileTargetEmail} className="w-full px-3 py-2 text-left text-sm rounded-md hover:bg-blue-50 text-blue-700 disabled:opacity-50">{reconciling ? 'Working…' : 'Switch account'}</button>
+        <button onClick={() => reconcileAccount('suspend')} disabled={reconciling} className="w-full px-3 py-2 text-left text-sm rounded-md hover:bg-amber-50 text-amber-700 disabled:opacity-50">Suspend registered account</button>
+        <button onClick={() => reconcileAccount('delete')} disabled={reconciling} className="w-full px-3 py-2 text-left text-sm rounded-md hover:bg-red-50 text-red-700 disabled:opacity-50">Delete registered account</button>
+      </div>}
     </div>
   )
 }
