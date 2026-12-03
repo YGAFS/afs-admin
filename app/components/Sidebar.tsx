@@ -34,6 +34,7 @@ const UTILITY_NAV: UtilityNavItem[] = [
   { href: '/utilities/vendors', label: 'Vendors', icon: BuildingIcon },
   { href: '/utilities/calendar', label: 'Calendar', icon: CalendarIcon },
   { href: '/utilities/reports', label: 'Reports', icon: ChartIcon },
+  { href: '/utilities/admin', label: 'Admin', icon: GearIcon },
 ]
 
 function HomeIcon() {
