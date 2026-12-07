@@ -14,9 +14,30 @@ export default function LoginPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(''); setLoading(true)
-    const { error: err } = await supabase.auth.signInWithPassword({ email, password })
+    let err: { message: string } | null = null
+
+    // Supabase can briefly return a network-level "Failed to fetch" while the
+    // auth gateway is reconnecting. Retry those transient failures so a healthy
+    // account is not shown a password/login error after a momentary outage.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const result = await supabase.auth.signInWithPassword({ email, password })
+        err = result.error
+      } catch (caught) {
+        err = { message: caught instanceof Error ? caught.message : 'Failed to fetch' }
+      }
+
+      if (!err || !/failed to fetch|network|timeout/i.test(err.message) || attempt === 1) break
+      await new Promise(resolve => setTimeout(resolve, 600))
+    }
+
     setLoading(false)
-    if (err) { setError(err.message); return }
+    if (err) {
+      setError(/failed to fetch|network|timeout/i.test(err.message)
+        ? 'Unable to connect to the authentication server. Please try again.'
+        : err.message)
+      return
+    }
     router.replace('/hr')
   }
 
