@@ -24,6 +24,20 @@ function userEmails(user: M365User) {
     .filter((value): value is string => !!value).map(value => value.toLowerCase())
 }
 
+function operationDate(notes: string | null | undefined) {
+  return notes?.match(/M365 operation (\d{4}-\d{2}-\d{2})/)?.[1] ?? ''
+}
+
+function preferredExisting<T extends { account_id: string; status?: string | null; notes?: string | null }>(rows: T[]) {
+  return [...rows].sort((a, b) => {
+    const dateOrder = operationDate(b.notes).localeCompare(operationDate(a.notes))
+    if (dateOrder) return dateOrder
+    const activeOrder = Number(String(b.status ?? '').toLowerCase() === 'active') - Number(String(a.status ?? '').toLowerCase() === 'active')
+    if (activeOrder) return activeOrder
+    return b.account_id.localeCompare(a.account_id, undefined, { numeric: true })
+  })[0]
+}
+
 export async function POST(req: NextRequest) {
   if (!(await isAdmin(req))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   try {
@@ -46,6 +60,16 @@ export async function POST(req: NextRequest) {
     const email = (graphUser ? userEmails(graphUser).find(value => value.endsWith(`@${domain}`)) : body.email_address?.trim().toLowerCase())
     if (!email || !email.endsWith(`@${domain}`)) return NextResponse.json({ error: `${allowed} email address is required` }, { status: 400 })
     const client = db()
+    const { data: existingMatches, error: existingError } = await client
+      .from('licenses')
+      .select('id,account_id,email_address,display_name,license_plan,status,notes')
+      .eq('company', allowed)
+      .ilike('email_address', email)
+    if (existingError) throw new Error(`Unable to check existing ${allowed} account: ${existingError.message}`)
+    const existingAccount = preferredExisting(existingMatches ?? [])
+    if (existingAccount) {
+      return NextResponse.json({ ok: true, already_registered: true, account: existingAccount })
+    }
     // account_id has a table-wide unique constraint, so include TNT/ZFS IDs
     // when allocating the next label even though the imported account is AFS.
     const { data: existing, error: lookupError } = await client.from('licenses').select('account_id')

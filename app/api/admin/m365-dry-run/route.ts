@@ -24,7 +24,7 @@ type LicenseRow = { id: string; account_id: string; display_name: string | null;
 function userEmails(user: M365User) {
   const aliases = (user.proxyAddresses ?? []).map(value => value.replace(/^smtp:/i, '').trim())
   return [user.mail, user.userPrincipalName, ...(user.otherMails ?? []), ...aliases]
-    .filter((value): value is string => !!value).map(value => value.toLowerCase())
+    .filter((value): value is string => !!value).map(value => value.trim().toLowerCase())
 }
 function emailOf(user: M365User, domain: string) {
   return userEmails(user).find(value => value.endsWith(`@${domain}`)) ?? userEmails(user)[0] ?? ''
@@ -49,6 +49,22 @@ function planMatches(local: string | null, graphPlans: string[]) {
   const graphKeys = [...new Set(graphPlans.flatMap(planKeys))]
   if (!localKeys.length || !graphKeys.length) return null
   return localKeys.length === graphKeys.length && localKeys.every(key => graphKeys.includes(key))
+}
+
+function operationDate(notes: string | null | undefined) {
+  return notes?.match(/M365 operation (\d{4}-\d{2}-\d{2})/)?.[1] ?? ''
+}
+
+function preferredLocal(rows: LicenseRow[], email: string) {
+  return [...rows].sort((a, b) => {
+    const dateOrder = operationDate(b.notes).localeCompare(operationDate(a.notes))
+    if (dateOrder) return dateOrder
+    const exactEmailOrder = Number(clean(b.email_address) === clean(email)) - Number(clean(a.email_address) === clean(email))
+    if (exactEmailOrder) return exactEmailOrder
+    const activeOrder = Number(clean(b.status) === 'active') - Number(clean(a.status) === 'active')
+    if (activeOrder) return activeOrder
+    return b.account_id.localeCompare(a.account_id, undefined, { numeric: true })
+  })[0] ?? null
 }
 
 function relevantAuditEvents(events: M365AuditEvent[], users: M365User[]) {
@@ -114,8 +130,8 @@ export async function GET(req: NextRequest) {
     const matchedLocalIds = new Set<string>()
     const comparisons = licensedUsers.map(user => {
       const email = emailOf(user, config.domain)
-      const candidates = [...new Map(userEmails(user).flatMap(key => byEmail.get(key) ?? []).map(row => [row.id, row])).values()]
-      const row = candidates.length === 1 ? candidates[0] : null
+      const candidates = [...new Map(userEmails(user).flatMap(key => byEmail.get(clean(key)) ?? []).map(row => [row.id, row])).values()]
+      const row = preferredLocal(candidates, email)
       if (row) matchedLocalIds.add(row.id)
       const graphPlans = (user.assignedLicenses ?? []).map(license => {
         const sku = skuMap.get((license.skuId ?? '').toLowerCase())
@@ -131,7 +147,7 @@ export async function GET(req: NextRequest) {
         graph_created_at: user.createdDateTime ?? null, graph_account_enabled: user.accountEnabled ?? null,
         graph_plans: graphPlans, local: row, local_match_count: candidates.length,
         plan_status: planStatus === true ? 'match' : planStatus === false ? 'mismatch' : 'unverified',
-        result: !row ? 'microsoft_only' : candidates.length > 1 ? 'ambiguous_email' : localActive !== graphActive ? 'active_status_mismatch' : planStatus === false ? 'plan_mismatch' : planStatus === null ? 'plan_unverified' : 'match',
+        result: !row ? 'microsoft_only' : localActive !== graphActive ? 'active_status_mismatch' : planStatus === false ? 'plan_mismatch' : planStatus === null ? 'plan_unverified' : 'match',
       }
     })
     const knownGraphEmails = new Set(users.flatMap(userEmails))
