@@ -16,6 +16,7 @@ const NAV: { href: string; label: { en: string; ko: string }; roles: Role[] }[] 
   { href: '/requests/new', label: { en: 'New Request', ko: 'New Request' }, roles: ['requester', 'purchasing', 'admin'] },
   { href: '/requests', label: { en: 'Purchase Requests', ko: 'Purchase Requests' }, roles: ['requester', 'purchasing', 'operations', 'admin'] },
   { href: '/bookkeeping', label: { en: 'Bookkeeping Queue', ko: 'Bookkeeping Queue' }, roles: ['bookkeeping', 'admin'] },
+  { href: '/purchases', label: { en: 'Recorded Purchases', ko: 'Recorded Purchases' }, roles: ['bookkeeping'] },
   { href: '/admin', label: { en: 'Admin', ko: 'Admin' }, roles: ['admin'] },
 ]
 
@@ -59,6 +60,7 @@ export default function Shell({ role }: { role: Role }) {
     if (basePath === '/purchases/new') return path === '/purchases/new'
     if (basePath === '/requests/new') return path === '/requests/new'
     if (basePath === '/requests') return path === '/requests' || (/^\/requests\/[^/]+$/.test(path) && path !== '/requests/new')
+    if (basePath === '/purchases') return path === '/purchases' || /^\/purchases\/[^/]+$/.test(path)
     return path === basePath || path.startsWith(basePath + '/')
   }
 
