@@ -109,6 +109,7 @@ function extractShippingLocation(text: string) {
 function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurchaseLine[] {
   const rows = text.split(/\n+/).map(line => line.trim()).filter(Boolean)
   const found: ParsedPurchaseLine[] = []
+  const invoiceLike = /your invoice[\s\S]*?for order/i.test(text) || /\bSKU\s*:/i.test(text)
 
   const skuRows = rows.map((row, index) => ({ row, index })).filter(({ row }) => /\bSKU\s*:/i.test(row))
   for (const { row, index } of skuRows) {
@@ -132,6 +133,29 @@ function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurc
     found.push({ rawVendorProductName: cleanProductName(name), vendorSku: sku, quantity: quantityValue, unitPrice: quantityValue && lineTotal != null ? Number((lineTotal / quantityValue).toFixed(2)) : undefined, lineTotal })
   }
   if (found.length) return found
+
+  if (invoiceLike) {
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index]
+      if (/\b(?:subtotal|tax|grand total|shipping)\b/i.test(row)) continue
+      const priceMatch = row.match(/\$\s*([\d,]+\.\d{2})/)
+      if (!priceMatch) continue
+      const beforePrice = row.slice(0, priceMatch.index).trim()
+      const quantityMatch = beforePrice.match(/(?:^|\s)(\d{1,4})\s*$/)
+      const inlineName = beforePrice.replace(/(?:^|\s)\d{1,4}\s*$/, '').trim()
+      const context = [...rows.slice(Math.max(0, index - 2), index), inlineName].filter(Boolean).join(' ')
+      const name = context
+        .replace(/\bSKU\s*:\s*[A-Z0-9-]+/gi, ' ')
+        .replace(/\b\d+\s*(?:pc|pcs|pack|packs|case|cases|roll|rolls)\b/gi, ' ')
+        .replace(/\b(?:pc|pcs)\s*\d+\b/gi, ' ')
+        .replace(/\s+/g, ' ').trim()
+      if (!name || name.length < 4) continue
+      const lineTotal = amount(priceMatch[1])
+      const quantity = quantityMatch ? Number(quantityMatch[1]) : undefined
+      found.push({ rawVendorProductName: cleanProductName(name), quantity, lineTotal, unitPrice: quantity && lineTotal != null ? Number((lineTotal / quantity).toFixed(2)) : undefined })
+    }
+    if (found.length) return found
+  }
 
   for (let index = 0; index < rows.length; index += 1) {
     if (!/sold by\s*:/i.test(rows[index])) continue
@@ -183,11 +207,11 @@ export const amazonParser: PurchaseParser = {
   id: 'amazon',
   canParse(input) {
     const value = `${input.html ?? ''}\n${input.text ?? ''}\n${input.ocrText ?? ''}`.toLowerCase()
-    return value.includes('amazon') || /order\s+(?:number|#).*\d{3}\s*-\s*\d{7}\s*-\s*\d{7}/i.test(value) || /your invoice\s*#.*for order\s*#/i.test(value)
+    return value.includes('amazon') || /order\s+(?:number|#).*\d{3}\s*-\s*\d{7}\s*-\s*\d{7}/i.test(value) || /your invoice[\s\S]*?for order/i.test(value) || /invoice\s*#.*order\s*#/i.test(value)
   },
   parse(input): ParsedPurchaseSuggestion {
     const { text, htmlLines } = source(input)
-    const genericInvoice = /your invoice\s*#.*for order\s*#/i.test(text)
+    const genericInvoice = /your invoice[\s\S]*?for order/i.test(text)
     const ocrMode = !!input.ocrText && !input.text && !input.html
     const subtotal = labeledAmount(text, [/item\(s\) subtotal/, /items? subtotal/, /subtotal/], ocrMode)
     const parsedLines = textLines(text, subtotal, ocrMode)
