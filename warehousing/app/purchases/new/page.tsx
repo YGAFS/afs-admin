@@ -172,25 +172,22 @@ export default function NewPurchasePage() {
   }, [])
 
   useEffect(() => {
-    setLocationId('')
-    if (!requestId) setPaymentMethodId('')
     supabase.from('utility_locations').select('id,company_id,name,region,city,address').eq('company_id', companyId).order('sort_order')
       .then(({ data }) => setLocations((data as Location[]) ?? []))
     supabase.from('payment_methods').select('id,company_id,label,notes').eq('company_id', companyId).order('label')
-      .then(({ data }) => {
-        const methods = (data as PaymentMethod[]) ?? []
-        setPaymentMethods(methods)
-        const location = locations.find(value => value.id === locationId)
-        const matchedCard = location && methods.find(method => `${method.notes ?? ''} ${method.label}`.toLowerCase().includes(location.name.toLowerCase()))
-        if (!requestId && cardLinked && matchedCard) {
-          setPaymentMethodId(matchedCard.id)
-          setCardLast4(matchedCard.label.match(/(\d{4})(?!.*\d)/)?.[1] ?? '')
-        }
-      })
-  }, [companyId, locationId, locations, cardLinked, requestId])
+      .then(({ data }) => setPaymentMethods((data as PaymentMethod[]) ?? []))
+  }, [companyId])
 
   const itemById = useMemo(() => Object.fromEntries(items.map(item => [item.id, item])), [items])
   const selectedLocation = locations.find(location => location.id === locationId)
+
+  useEffect(() => {
+    if (requestId || !cardLinked || !selectedLocation) return
+    const matchedCard = paymentMethods.find(method => `${method.notes ?? ''} ${method.label}`.toLowerCase().includes(selectedLocation.name.toLowerCase()))
+    if (!matchedCard) return
+    setPaymentMethodId(matchedCard.id)
+    setCardLast4(matchedCard.label.match(/(\d{4})(?!.*\d)/)?.[1] ?? '')
+  }, [requestId, cardLinked, selectedLocation, paymentMethods])
   const companyLabel = companyId.toUpperCase()
   const money = total ? `${currency === 'USD' ? 'US$' : '$'}${Number(total).toFixed(2)}` : '$0.00'
   const emailSubject = `${orderDate || 'YYYY-MM-DD'} / ${money} / card ${cardLast4 || '0000'} / ${companyLabel} ${description.trim() || 'Purchase'} (from ${vendorName.trim() || 'Vendor'}) / ${selectedLocation?.city || selectedLocation?.name || 'Location'} / ${companyLabel}/`
@@ -414,7 +411,7 @@ export default function NewPurchasePage() {
     const { data: purchase, error: purchaseError } = await supabase.from('purchases').insert({
       company_id: companyId,
       location_id: locationId || null,
-      shipping_location_text: shippingLocationText.trim() || null,
+      shipping_location_text: selectedLocation?.name ?? null,
       vendor_name: vendorName.trim() || null,
       order_date: orderDate || null,
       order_number: orderNumber.trim() || null,
@@ -612,7 +609,7 @@ export default function NewPurchasePage() {
         <h2 className="text-sm font-semibold text-ink">2. Review Purchase Details</h2>
         <div className="grid md:grid-cols-3 gap-4">
           <Field label="Company">
-            <select value={companyId} onChange={event => setCompanyId(event.target.value as CompanyId)} className={inputClass}>{COMPANIES.map(company => <option key={company.id} value={company.id}>{company.label}</option>)}</select>
+            <select value={companyId} onChange={event => { setCompanyId(event.target.value as CompanyId); setLocationId(''); setPaymentMethodId(''); setCardLast4('') }} className={inputClass}>{COMPANIES.map(company => <option key={company.id} value={company.id}>{company.label}</option>)}</select>
           </Field>
           <Field label="Vendor">
             <input value={vendorName} onChange={event => setVendorName(event.target.value)} className={fieldClass(showMissingFields && !vendorName.trim())} placeholder="Amazon" />
@@ -632,9 +629,6 @@ export default function NewPurchasePage() {
           </Field>
           <Field label="Email Description" className="md:col-span-2">
             <input value={description} onChange={event => setDescription(event.target.value)} className={inputClass} placeholder="Office Supplies" />
-          </Field>
-          <Field label="Recognized Shipping / Location">
-            <input value={shippingLocationText} onChange={event => setShippingLocationText(event.target.value)} className={inputClass} placeholder="Shipping location recognized from the order" />
           </Field>
           <Field label="Payment Method">
             <select value={paymentMethodId} onChange={event => {
