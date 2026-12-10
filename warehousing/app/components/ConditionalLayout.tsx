@@ -3,9 +3,18 @@
 import { useEffect } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import Shell from './Shell'
-import { useAuth } from '../providers'
+import Providers, { useAuth } from '../providers'
 
 export default function ConditionalLayout({ children }: { children: React.ReactNode }) {
+  const path = usePathname()
+  // The local design sheet uses fixtures and does not initialize an auth session.
+  if (path === '/workspace-preview') {
+    return <main lang="en" className="min-w-0 flex-1 overflow-auto">{children}</main>
+  }
+  return <Providers><AuthenticatedLayout>{children}</AuthenticatedLayout></Providers>
+}
+
+function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, role } = useAuth()
   const pathname = usePathname()
   const router   = useRouter()

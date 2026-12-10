@@ -28,6 +28,9 @@ export default function AdminPage() {
     <div className="p-6 max-w-2xl">
       <h1 className="text-xl font-bold text-ink mb-1">Admin</h1>
       <p className="text-sm text-ink-faint mb-6">Permissions and settings</p>
+      <Link href="/workspace-preview" className="mb-6 inline-block text-sm text-ink underline">
+        Preview the new workspaces
+      </Link>
 
       {isSuperAdmin ? (
         <div className="space-y-6">
