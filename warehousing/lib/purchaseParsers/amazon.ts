@@ -89,13 +89,13 @@ function summedTax(text: string, ocrMode = false) {
 
 function extractShippingLocation(text: string) {
   const lines = text.split(/\n+/).map(line => line.trim()).filter(Boolean)
-  const start = lines.findIndex(line => /^(ship\s*to|shipping address)\b/i.test(line))
+  const start = lines.findIndex(line => /^(ship\s*to|shipping (?:address|info))\b/i.test(line))
   if (start < 0) {
     return text.match(/\(from\s+[^)]+\)\s*\/\s*([^/\n]+?)\s*\/\s*[A-Z]{2,4}\s*\//i)?.[1]?.trim()
   }
   const captured: string[] = []
   for (let index = start + 1; index < Math.min(lines.length, start + 7); index += 1) {
-    if (/^(change shipping|grand total)\b/i.test(lines[index])) break
+    if (/^(change shipping|payment method|shipping method|grand total)\b/i.test(lines[index])) break
     const leftColumn = lines[index]
       .split(/payment method|order summary|(?:rec\s+)?business visa|items?\s*\)?\s*subtotal|shipping\s*&\s*handling|buy\s+\d+|total before tax|estimated\s+(?:gst|pst)/i)[0]
       .replace(/[|—~]+/g, ' ')
@@ -109,6 +109,29 @@ function extractShippingLocation(text: string) {
 function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurchaseLine[] {
   const rows = text.split(/\n+/).map(line => line.trim()).filter(Boolean)
   const found: ParsedPurchaseLine[] = []
+
+  const skuRows = rows.map((row, index) => ({ row, index })).filter(({ row }) => /\bSKU\s*:/i.test(row))
+  for (const { row, index } of skuRows) {
+    const sku = row.match(/\bSKU\s*:\s*([A-Z0-9-]+)/i)?.[1]
+    const contextRows = rows.slice(Math.max(0, index - 2), index)
+    const pricedRow = contextRows.find(value => /\$\s*[\d,]+\.\d{2}/.test(value)) ?? ''
+    const totalMatch = pricedRow.match(/\$\s*([\d,]+\.\d{2})/)
+    if (!totalMatch) continue
+    const quantity = pricedRow.match(/(?:^|\s)(\d{1,4})\s+\$\s*[\d,]+\.\d{2}/)?.[1]
+    const name = contextRows.join(' ')
+      .replace(/\b\d{1,4}\s+\$\s*[\d,]+\.\d{2}/g, ' ')
+      .replace(/\$\s*[\d,]+\.\d{2}/g, ' ')
+      .replace(/\b\d+\s*(?:pc|pcs)\s*\d+\b/gi, ' ')
+      .replace(/\b\d+\s*(?:pc|pcs|pack|packs|case|cases|roll|rolls)\b/gi, ' ')
+      .replace(/\b(?:pc|pcs)\s*\d+\b/gi, ' ')
+      .replace(/\bdetails\b/gi, ' ')
+      .replace(/\s+/g, ' ').trim()
+    if (!name) continue
+    const lineTotal = amount(totalMatch[1])
+    const quantityValue = quantity ? Number(quantity) : undefined
+    found.push({ rawVendorProductName: cleanProductName(name), vendorSku: sku, quantity: quantityValue, unitPrice: quantityValue && lineTotal != null ? Number((lineTotal / quantityValue).toFixed(2)) : undefined, lineTotal })
+  }
+  if (found.length) return found
 
   for (let index = 0; index < rows.length; index += 1) {
     if (!/sold by\s*:/i.test(rows[index])) continue
@@ -160,30 +183,31 @@ export const amazonParser: PurchaseParser = {
   id: 'amazon',
   canParse(input) {
     const value = `${input.html ?? ''}\n${input.text ?? ''}\n${input.ocrText ?? ''}`.toLowerCase()
-    return value.includes('amazon') || /order\s+(?:number|#).*\d{3}\s*-\s*\d{7}\s*-\s*\d{7}/i.test(value)
+    return value.includes('amazon') || /order\s+(?:number|#).*\d{3}\s*-\s*\d{7}\s*-\s*\d{7}/i.test(value) || /your invoice\s*#.*for order\s*#/i.test(value)
   },
   parse(input): ParsedPurchaseSuggestion {
     const { text, htmlLines } = source(input)
+    const genericInvoice = /your invoice\s*#.*for order\s*#/i.test(text)
     const ocrMode = !!input.ocrText && !input.text && !input.html
     const subtotal = labeledAmount(text, [/item\(s\) subtotal/, /items? subtotal/, /subtotal/], ocrMode)
     const parsedLines = textLines(text, subtotal, ocrMode)
-    const dateMatch = text.match(/(?:order placed|order date|purchased on)\s*:?[ \t]*([A-Za-z]+\s+\d{1,2}\s*,?\s*\d{4}|\d{1,2}[\/-]\d{1,2}[\/-]\d{4}|\d{4}-\d{2}-\d{2})/i)
+    const dateMatch = text.match(/(?:order placed|order date|purchased on|invoice date|date)\s*:?[ \t]*([A-Za-z]+\s+\d{1,2}\s*,?\s*\d{4}|\d{1,2}[\/-]\d{1,2}[\/-]\d{4}|\d{4}-\d{2}-\d{2})/i)
     const amazonOrder = text.match(/(?:order number|order #|order no\.?)\s*:?[ \t]*(\d{3})\s*[-—]\s*(\d{7})\s*[-—]\s*(\d{7})/i)
-    const genericOrder = text.match(/(?:order number|order #|order no\.?|confirmation #)\s*:?[ \t]*([A-Z0-9-]{5,})/i)
+    const genericOrder = text.match(/(?:order number|order #|order no\.?|confirmation #)\s*:?[ \t#]*([A-Z0-9-]{5,})/i)
     const cardSection = text.match(/payment method([\s\S]{0,160})/i)?.[1] ?? text
     const cardMatch = cardSection.match(/(?:card|visa|mastercard|master card|amex|ending in|\*{4}|•{4}|\.{4})[^\d]{0,28}(\d{4})(?!\d)/i)
       ?? cardSection.match(/(?:visa|mastercard|amex)[\s\S]{0,30}?(\d{4})(?!\d)/i)
     const orderNumber = amazonOrder ? `${amazonOrder[1]}-${amazonOrder[2]}-${amazonOrder[3]}` : genericOrder?.[1]
     const lines = mergeLines(htmlLines, parsedLines, subtotal)
     const suggestion: ParsedPurchaseSuggestion = {
-      parserId: 'amazon',
-      vendorName: 'Amazon',
+      parserId: genericInvoice ? 'invoice' : 'amazon',
+      vendorName: genericInvoice ? undefined : 'Amazon',
       orderDate: isoDate(dateMatch?.[1]),
       orderNumber,
       subtotal,
       tax: summedTax(text, ocrMode),
       shipping: labeledAmount(text, [/shipping\s*&\s*handling/, /shipping/], ocrMode),
-      total: labeledAmount(text, [/grand total/, /order total/, /total/], ocrMode),
+      total: labeledAmount(text, [/grand total\s*\(incl\.?\s*tax\)/, /grand total/, /order total/, /total/], ocrMode),
       currency: /\bUSD\b|US\$/i.test(text) ? 'USD' : 'CAD',
       cardLast4: cardMatch?.[1],
       shippingLocationText: extractShippingLocation(text),

@@ -132,6 +132,7 @@ export default function NewPurchasePage() {
   const [vendorRefs, setVendorRefs] = useState<VendorRef[]>([])
 
   const [parseMessage, setParseMessage] = useState<string | null>(null)
+  const [showMissingFields, setShowMissingFields] = useState(false)
   const [recognizedText, setRecognizedText] = useState('')
   const [ocrProgress, setOcrProgress] = useState<{ fileName: string; progress: number; status: string } | null>(null)
   const [clipboardBusy, setClipboardBusy] = useState(false)
@@ -263,8 +264,16 @@ export default function NewPurchasePage() {
   function parseInput(input: PurchaseParseInput) {
     const sourceText = input.text || input.ocrText || (input.html ? htmlToText(input.html) : '')
     if (!sourceText.trim() && !input.html?.trim()) return
+    setShowMissingFields(true)
     applySuggestion(parsePurchaseInput(input), sourceText)
   }
+
+  useEffect(() => {
+    if (!shippingLocationText || locationId || !locations.length) return
+    const normalized = shippingLocationText.toLowerCase()
+    const match = locations.find(location => normalized.includes(location.name.toLowerCase()) || !!location.city && normalized.includes(location.city.toLowerCase()))
+    if (match) setLocationId(match.id)
+  }, [shippingLocationText, locations, locationId])
 
   async function runOcr(files: File[]) {
     const images = files.filter(file => file.type.startsWith('image/'))
@@ -606,17 +615,17 @@ export default function NewPurchasePage() {
             <select value={companyId} onChange={event => setCompanyId(event.target.value as CompanyId)} className={inputClass}>{COMPANIES.map(company => <option key={company.id} value={company.id}>{company.label}</option>)}</select>
           </Field>
           <Field label="Vendor">
-            <input value={vendorName} onChange={event => setVendorName(event.target.value)} className={inputClass} placeholder="Amazon" />
+            <input value={vendorName} onChange={event => setVendorName(event.target.value)} className={fieldClass(showMissingFields && !vendorName.trim())} placeholder="Amazon" />
           </Field>
           <Field label="Order Date">
-            <input type="date" value={orderDate} onChange={event => setOrderDate(event.target.value)} className={inputClass} />
+            <input type="date" value={orderDate} onChange={event => setOrderDate(event.target.value)} className={fieldClass(showMissingFields && !orderDate)} />
           </Field>
           <Field label="Expected Delivery"><input type="date" value={expectedDeliveryDate} onChange={event => setExpectedDeliveryDate(event.target.value)} className={inputClass} /></Field>
           <Field label="Order Number">
-            <input value={orderNumber} onChange={event => setOrderNumber(event.target.value)} className={inputClass} />
+            <input value={orderNumber} onChange={event => setOrderNumber(event.target.value)} className={fieldClass(showMissingFields && !orderNumber.trim())} />
           </Field>
           <Field label="Location">
-            <select value={locationId} onChange={event => setLocationId(event.target.value)} className={inputClass}><option value="">Select</option>{locations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}</select>
+            <select value={locationId} onChange={event => setLocationId(event.target.value)} className={fieldClass(showMissingFields && !locationId)}><option value="">Select</option>{locations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}</select>
           </Field>
           <Field label="Category">
             <select value={categoryId} onChange={event => setCategoryId(event.target.value)} className={inputClass}><option value="">Select</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select>
@@ -650,7 +659,7 @@ export default function NewPurchasePage() {
           <Field label="Subtotal"><MoneyInput value={subtotal} onChange={setSubtotal} /></Field>
           <Field label="Tax"><MoneyInput value={tax} onChange={setTax} /></Field>
           <Field label="Shipping"><MoneyInput value={shipping} onChange={setShipping} /></Field>
-          <Field label="Total"><MoneyInput value={total} onChange={setTotal} /></Field>
+          <Field label="Total"><MoneyInput value={total} onChange={setTotal} className={fieldClass(showMissingFields && !total.trim())} /></Field>
           <Field label="Currency">
             <select value={currency} onChange={event => setCurrency(event.target.value as Currency)} className={inputClass}><option value="CAD">CAD</option><option value="USD">USD</option></select>
           </Field>
@@ -679,12 +688,12 @@ export default function NewPurchasePage() {
                   {lines.length > 1 && <button type="button" onClick={() => setLines(current => current.filter(value => value.key !== line.key))} className="text-xs text-ink-faint hover:text-signal-neg">Remove</button>}
                 </div>
                 <div className="grid md:grid-cols-4 gap-3">
-                  <Field label="Raw Vendor Product Name" className="md:col-span-2"><input value={line.rawVendorProductName} onChange={event => patchLine(line.key, { rawVendorProductName: event.target.value })} className={inputClass} /></Field>
+                  <Field label="Raw Vendor Product Name" className="md:col-span-2"><input value={line.rawVendorProductName} onChange={event => patchLine(line.key, { rawVendorProductName: event.target.value })} className={fieldClass(showMissingFields && !line.rawVendorProductName.trim())} /></Field>
                   <Field label="SKU / ASIN"><input value={line.vendorSku} onChange={event => patchLine(line.key, { vendorSku: event.target.value })} className={inputClass} /></Field>
                   <Field label="Product URL"><input type="url" value={line.productUrl} onChange={event => patchLine(line.key, { productUrl: event.target.value })} className={inputClass} /></Field>
-                  <Field label="Quantity"><input type="number" min="0" step="0.001" value={line.quantity} onChange={event => patchLine(line.key, { quantity: event.target.value })} className={inputClass} /></Field>
+                  <Field label="Quantity"><input type="number" min="0" step="0.001" value={line.quantity} onChange={event => patchLine(line.key, { quantity: event.target.value })} className={fieldClass(showMissingFields && !line.quantity.trim())} /></Field>
                   <Field label="Historical Unit Price"><input type="number" min="0" step="0.01" value={line.unitPrice} onChange={event => patchLine(line.key, { unitPrice: event.target.value })} className={inputClass} /></Field>
-                  <Field label="Line Total"><input type="number" min="0" step="0.01" value={line.lineTotal} onChange={event => patchLine(line.key, { lineTotal: event.target.value })} className={inputClass} /></Field>
+                  <Field label="Line Total"><input type="number" min="0" step="0.01" value={line.lineTotal} onChange={event => patchLine(line.key, { lineTotal: event.target.value })} className={fieldClass(showMissingFields && !line.lineTotal.trim())} /></Field>
                 </div>
 
                 {suggestion && (
@@ -752,11 +761,12 @@ export default function NewPurchasePage() {
 }
 
 const inputClass = 'w-full border border-line rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink/20'
+const fieldClass = (missing: boolean) => `${inputClass}${missing ? ' border-red-500 ring-1 ring-red-500' : ''}`
 
 function Field({ label, className = '', children }: { label: string; className?: string; children: React.ReactNode }) {
   return <label className={className}><span className="block text-xs font-semibold text-ink-muted mb-1">{label}</span>{children}</label>
 }
 
-function MoneyInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  return <input type="number" min="0" step="0.01" value={value} onChange={event => onChange(event.target.value)} className={inputClass} />
+function MoneyInput({ value, onChange, className = inputClass }: { value: string; onChange: (value: string) => void; className?: string }) {
+  return <input type="number" min="0" step="0.01" value={value} onChange={event => onChange(event.target.value)} className={className} />
 }
