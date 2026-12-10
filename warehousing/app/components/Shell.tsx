@@ -1,7 +1,7 @@
 'use client'
 
 import WarehouseSidebar from './WarehouseSidebar'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { createClient } from '@supabase/supabase-js'
 import { useAuth, type Role } from '../providers'
 
@@ -27,16 +27,21 @@ const ROLE_LABEL: Record<Role, { en: string; ko: string }> = {
   admin: { en: 'Admin', ko: 'Admin' },
 }
 
+const ADMIN_WORKSPACE_NAV = [
+  { href: '/admin', label: { en: 'Overview', ko: 'Overview' } },
+  { href: '/admin?section=requests', label: { en: 'Purchase Requests', ko: 'Purchase Requests' } },
+  { href: '/admin?section=record', label: { en: 'Record a Purchase', ko: 'Record a Purchase' } },
+  { href: '/admin?section=history', label: { en: 'Purchase History', ko: 'Purchase History' } },
+  { href: '/admin?section=administration', label: { en: 'Administration', ko: 'Administration' } },
+  { href: '/admin?section=guide', label: { en: 'How to Use & Updates', ko: 'How to Use & Updates' } },
+]
+
 export default function Shell({ role }: { role: Role }) {
   const path = usePathname()
+  const searchParams = useSearchParams()
   const router = useRouter()
   const { user, locale } = useAuth()
-  const visibleNav = role === 'admin'
-    ? [
-        { href: '/admin', label: { en: 'Overview', ko: 'Overview' }, roles: [role] },
-        ...NAV.filter(n => n.href !== '/' && n.href !== '/admin' && n.roles.includes(role)),
-      ]
-    : NAV.filter(n => n.roles.includes(role))
+  const visibleNav = role === 'admin' ? ADMIN_WORKSPACE_NAV : NAV.filter(n => n.roles.includes(role))
 
   async function handleLogout() {
     await supabase.auth.signOut()
@@ -44,11 +49,17 @@ export default function Shell({ role }: { role: Role }) {
   }
 
   function isActive(href: string) {
-    if (href === '/') return path === '/'
-    if (href === '/purchases/new') return path === '/purchases/new'
-    if (href === '/requests/new') return path === '/requests/new'
-    if (href === '/requests') return path === '/requests' || (/^\/requests\/[^/]+$/.test(path) && path !== '/requests/new')
-    return path === href || path.startsWith(href + '/')
+    const [basePath, queryString] = href.split('?')
+    const section = queryString ? new URLSearchParams(queryString).get('section') : null
+
+    if (basePath === '/admin') {
+      return path === '/admin' && (section ? searchParams.get('section') === section : !searchParams.get('section'))
+    }
+    if (basePath === '/') return path === '/'
+    if (basePath === '/purchases/new') return path === '/purchases/new'
+    if (basePath === '/requests/new') return path === '/requests/new'
+    if (basePath === '/requests') return path === '/requests' || (/^\/requests\/[^/]+$/.test(path) && path !== '/requests/new')
+    return path === basePath || path.startsWith(basePath + '/')
   }
 
   return (

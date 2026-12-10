@@ -4,9 +4,11 @@ export const dynamic = 'force-dynamic'
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { createClient } from '@supabase/supabase-js'
 import { useAuth, type Role } from '@/app/providers'
 import type { UiLanguage } from '@/lib/i18n'
+import AdminWorkspace, { type AdminWorkspaceSection } from '@/components/workspaces/AdminWorkspace'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://localhost',
@@ -22,31 +24,31 @@ const ROLES: { key: Role; label: string }[] = [
 ]
 
 export default function AdminPage() {
+  const searchParams = useSearchParams()
   const { locale, canManageLocale, isSuperAdmin, setLocale } = useAuth()
+  const requestedSection = searchParams.get('section')
+  const section: AdminWorkspaceSection = requestedSection === 'requests' || requestedSection === 'record' || requestedSection === 'history' || requestedSection === 'administration' || requestedSection === 'guide'
+    ? requestedSection
+    : 'overview'
+  const direct = searchParams.get('source') === 'direct'
+
+  const settings = isSuperAdmin ? (
+    <>
+      <Link href="/admin/categories" className="inline-block text-sm text-ink-muted hover:text-ink underline">
+        Manage purchase categories -&gt;
+      </Link>
+      <LanguagePanel locale={locale} canManageLocale={canManageLocale} setLocale={setLocale} />
+      <BookkeepingEmailPanel locale={locale} />
+      <RoleAccessPanel locale={locale} />
+    </>
+  ) : (
+    <div className="bg-white rounded-xl border border-line-soft p-6 text-sm text-ink-muted">
+      You do not have access to this page.
+    </div>
+  )
 
   return (
-    <div className="p-6 max-w-2xl">
-      <h1 className="text-xl font-bold text-ink mb-1">Admin</h1>
-      <p className="text-sm text-ink-faint mb-6">Permissions and settings</p>
-      <Link href="/workspace-preview" className="mb-6 inline-block text-sm text-ink underline">
-        Preview the new workspaces
-      </Link>
-
-      {isSuperAdmin ? (
-        <div className="space-y-6">
-          <Link href="/admin/categories" className="inline-block text-sm text-ink-muted hover:text-ink underline">
-            Manage purchase categories -&gt;
-          </Link>
-          <LanguagePanel locale={locale} canManageLocale={canManageLocale} setLocale={setLocale} />
-          <BookkeepingEmailPanel locale={locale} />
-          <RoleAccessPanel locale={locale} />
-        </div>
-      ) : (
-        <div className="bg-white rounded-xl border border-line-soft p-6 text-sm text-ink-muted">
-          You do not have access to this page.
-        </div>
-      )}
-    </div>
+    <AdminWorkspace section={section} direct={direct} settings={settings} />
   )
 }
 
