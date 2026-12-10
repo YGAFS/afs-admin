@@ -31,7 +31,12 @@ export default function Shell({ role }: { role: Role }) {
   const path = usePathname()
   const router = useRouter()
   const { user, locale } = useAuth()
-  const visibleNav = NAV.filter(n => n.roles.includes(role))
+  const visibleNav = role === 'admin'
+    ? [
+        { href: '/admin', label: { en: 'Overview', ko: 'Overview' }, roles: [role] },
+        ...NAV.filter(n => n.href !== '/' && n.href !== '/admin' && n.roles.includes(role)),
+      ]
+    : NAV.filter(n => n.roles.includes(role))
 
   async function handleLogout() {
     await supabase.auth.signOut()

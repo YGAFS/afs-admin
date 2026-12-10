@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import Shell from './Shell'
 import Providers, { useAuth } from '../providers'
@@ -19,12 +19,24 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const router   = useRouter()
   const isLogin  = pathname === '/login' || pathname.startsWith('/auth/')
+  const initialRouteUserId = useRef<string | null>(null)
 
   useEffect(() => {
     if (!loading && !user && !isLogin) {
       router.replace('/login')
     }
   }, [user, loading, isLogin, router])
+
+  useEffect(() => {
+    if (!user) {
+      initialRouteUserId.current = null
+      return
+    }
+    if (loading || !role || role === 'none' || initialRouteUserId.current === user.id) return
+
+    initialRouteUserId.current = user.id
+    if (pathname === '/' && role === 'admin') router.replace('/admin')
+  }, [user, loading, role, pathname, router])
 
   // Login page — no shell, full screen
   if (isLogin) {
