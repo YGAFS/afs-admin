@@ -8,7 +8,7 @@ import styles from '@/components/workspaces/workspace.module.css'
 import { menu, previewUrl, views, type View } from './navigation'
 import { exampleManager, facilities, orders, requests } from './samples'
 
-const roleName = { admin: 'Administrator', wm: 'Warehouse Manager', bk: 'Bookkeeper' }
+const roleName = { admin: 'Admin', wm: 'Warehouse Manager', bk: 'Bookkeeping' }
 const roleGuides = {
   admin: [
     'Review open requests and expected deliveries on the overview.',

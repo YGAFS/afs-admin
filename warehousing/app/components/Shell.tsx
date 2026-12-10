@@ -20,9 +20,9 @@ const NAV: { href: string; label: { en: string; ko: string }; roles: Role[] }[] 
 ]
 
 const ROLE_LABEL: Record<Role, { en: string; ko: string }> = {
-  requester: { en: 'Requester', ko: 'Requester' },
-  purchasing: { en: 'Purchasing', ko: 'Purchasing' },
-  operations: { en: 'Operations', ko: 'Operations' },
+  requester: { en: 'Warehouse Manager', ko: 'Warehouse Manager' },
+  purchasing: { en: 'Office', ko: 'Office' },
+  operations: { en: 'Accounting Manager', ko: 'Accounting Manager' },
   bookkeeping: { en: 'Bookkeeping', ko: 'Bookkeeping' },
   admin: { en: 'Admin', ko: 'Admin' },
 }

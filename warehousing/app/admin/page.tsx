@@ -16,11 +16,11 @@ const supabase = createClient(
 )
 
 const ROLES: { key: Role; label: string }[] = [
-  { key: 'requester', label: 'Requester' },
-  { key: 'purchasing', label: 'Purchasing' },
-  { key: 'operations', label: 'Operations' },
-  { key: 'bookkeeping', label: 'Bookkeeping' },
   { key: 'admin', label: 'Admin' },
+  { key: 'bookkeeping', label: 'Bookkeeping' },
+  { key: 'requester', label: 'Warehouse Manager' },
+  { key: 'purchasing', label: 'Office' },
+  { key: 'operations', label: 'Accounting Manager' },
 ]
 
 export default function AdminPage() {
