@@ -9,6 +9,7 @@ import { createClient } from '@supabase/supabase-js'
 import { useAuth, type Role } from '@/app/providers'
 import type { UiLanguage } from '@/lib/i18n'
 import AdminWorkspace, { type AdminWorkspaceSection } from '@/components/workspaces/AdminWorkspace'
+import RequestList from '@/components/RequestList'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://localhost',
@@ -26,6 +27,7 @@ const ROLES: { key: Role; label: string }[] = [
 export default function AdminPage() {
   const searchParams = useSearchParams()
   const { locale, canManageLocale, isSuperAdmin, setLocale } = useAuth()
+  const { user, role } = useAuth()
   const requestedSection = searchParams.get('section')
   const section: AdminWorkspaceSection = requestedSection === 'requests' || requestedSection === 'record' || requestedSection === 'history' || requestedSection === 'administration' || requestedSection === 'guide'
     ? requestedSection
@@ -46,6 +48,8 @@ export default function AdminPage() {
       You do not have access to this page.
     </div>
   )
+
+  if (section === 'requests' && role && role !== 'none') return <RequestList config={{ title: 'Purchase Requests', subtitle: 'Select a request to review it and record the completed purchase.', scope: 'all', columnSet: 'purchasing' }} role={role} userEmail={user?.email ?? null} />
 
   return (
     <AdminWorkspace section={section} direct={direct} settings={settings} />

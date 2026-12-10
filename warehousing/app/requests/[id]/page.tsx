@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic'
 
 import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
+import Link from 'next/link'
 import { createClient } from '@supabase/supabase-js'
 import { useAuth } from '@/app/providers'
 import RequestForm, { type DraftRequest } from '@/components/RequestForm'
@@ -108,6 +109,9 @@ export default function RequestDetailPage() {
           {req.requested_by_email} · {req.company_id.toUpperCase()}
           {req.needed_by_date && ` · Needed by ${req.needed_by_date}`}
         </p>
+        {(role === 'admin' || role === 'purchasing') && !['closed', 'rejected', 'awaiting_bookkeeping', 'accounting_recorded', 'customer_billed'].includes(req.status) && (
+          <Link href={`/purchases/new?request=${req.id}`} className="inline-block mt-4 rounded-lg bg-ink px-4 py-2 text-sm text-white">Record completed purchase</Link>
+        )}
       </div>
 
       {nextAction && (

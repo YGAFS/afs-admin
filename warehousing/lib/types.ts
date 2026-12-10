@@ -40,6 +40,7 @@ export interface PaymentMethod {
   id: string
   company_id: CompanyId
   label: string
+  notes?: string | null
 }
 
 export interface PurchaseRequest {

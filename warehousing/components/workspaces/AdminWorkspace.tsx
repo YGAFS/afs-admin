@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { Overview, Panel, Register, RequestTable } from './PurchaseViews'
-import { FacilityAccess, RecordPurchase } from './WorkspaceForms'
+import { FacilityAccess } from './WorkspaceForms'
 import styles from './workspace.module.css'
 import { facilities, exampleManager, orders, requests } from '@/app/workspace-preview/samples'
 
@@ -47,17 +47,7 @@ function AdminWorkspaceContent({ section, direct, settings }: {
     return <Panel title="All requests"><RequestTable rows={requests} /></Panel>
   }
 
-  if (section === 'record') {
-    return <RecordPurchase
-      direct={direct}
-      requests={requests.filter(request => request.status !== 'Purchased')}
-      facilities={Object.entries(facilities).flatMap(([company, locations]) => locations.map(location => `${company} · ${location}`))}
-      sourceNavigation={<div className={styles.switcher}>
-        <Link href="/admin?section=record" aria-current={!direct ? 'page' : undefined}>Requested items</Link>
-        <Link href="/admin?section=record&source=direct" aria-current={direct ? 'page' : undefined}>Direct purchase</Link>
-      </div>}
-    />
-  }
+  if (section === 'record') return <div className="rounded-xl border border-line-soft bg-white p-6 text-sm"><p>Record a completed purchase by pasting its order confirmation or screenshot into the purchase form.</p><Link className="mt-4 inline-block rounded-lg bg-ink px-4 py-2 text-white" href="/purchases/new">Open purchase form</Link></div>
 
   if (section === 'history') {
     return <Panel title="All recorded orders"><Register rows={orders} audience="admin" /></Panel>

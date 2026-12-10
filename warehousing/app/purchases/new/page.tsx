@@ -5,9 +5,10 @@ export const dynamic = 'force-dynamic'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { useAuth } from '@/app/providers'
+import { useSearchParams } from 'next/navigation'
 import { recognizeImageLocally } from '@/lib/localOcr'
 import { parsePurchaseInput, type ParsedPurchaseSuggestion, type PurchaseParseInput } from '@/lib/purchaseCapture'
-import type { Category, CompanyId, Location, PaymentMethod } from '@/lib/types'
+import type { Category, CompanyId, Location, PaymentMethod, PurchaseRequest } from '@/lib/types'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://localhost',
@@ -100,12 +101,15 @@ function htmlToText(html: string) {
 
 export default function NewPurchasePage() {
   const { user, role } = useAuth()
+  const searchParams = useSearchParams()
+  const requestId = searchParams.get('request')
   const fileInput = useRef<HTMLInputElement>(null)
 
   const [companyId, setCompanyId] = useState<CompanyId>('afs')
   const [vendorName, setVendorName] = useState('')
   const [orderDate, setOrderDate] = useState('')
   const [orderNumber, setOrderNumber] = useState('')
+  const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('')
   const [locationId, setLocationId] = useState('')
   const [shippingLocationText, setShippingLocationText] = useState('')
   const [categoryId, setCategoryId] = useState('')
@@ -116,6 +120,7 @@ export default function NewPurchasePage() {
   const [total, setTotal] = useState('')
   const [currency, setCurrency] = useState<Currency>('CAD')
   const [paymentMethodId, setPaymentMethodId] = useState('')
+  const [cardLinked, setCardLinked] = useState(true)
   const [cardLast4, setCardLast4] = useState('')
   const [lines, setLines] = useState<LineDraft[]>([emptyLine()])
   const [attachments, setAttachments] = useState<AttachmentDraft[]>([])
@@ -135,6 +140,28 @@ export default function NewPurchasePage() {
   const [saved, setSaved] = useState<{ id: string; purchaseNumber: string; warnings: string[] } | null>(null)
 
   useEffect(() => {
+    if (!requestId) return
+    supabase.from('purchase_requests').select('*').eq('id', requestId).maybeSingle().then(({ data }) => {
+      if (!data) return
+      const request = data as PurchaseRequest
+      setCompanyId(request.company_id)
+      setVendorName(request.vendor ?? request.preferred_vendor ?? '')
+      setOrderDate(request.order_date ?? '')
+      setOrderNumber(request.order_number ?? '')
+      setExpectedDeliveryDate(request.expected_delivery_date ?? '')
+      setDescription(request.item_name)
+      setSubtotal(request.subtotal == null ? '' : String(request.subtotal))
+      setTax(request.tax == null ? '' : String(request.tax))
+      setShipping(request.shipping == null ? '' : String(request.shipping))
+      setTotal(request.total == null ? '' : String(request.total))
+      setCurrency(request.currency)
+      setPaymentMethodId(request.payment_method_id ?? '')
+      if (request.delivery_location_id) setTimeout(() => setLocationId(request.delivery_location_id!), 0)
+      setLines([{ ...emptyLine(), rawVendorProductName: request.item_name, vendorSku: request.sku ?? '', productUrl: request.product_url ?? '', quantity: String(request.actual_quantity ?? request.quantity ?? 1) }])
+    })
+  }, [requestId])
+
+  useEffect(() => {
     supabase.from('purchase_categories').select('*').eq('is_active', true).order('sort_order')
       .then(({ data }) => setCategories((data as Category[]) ?? []))
     supabase.from('items').select('id,name,image_url').order('name')
@@ -145,12 +172,21 @@ export default function NewPurchasePage() {
 
   useEffect(() => {
     setLocationId('')
-    setPaymentMethodId('')
+    if (!requestId) setPaymentMethodId('')
     supabase.from('utility_locations').select('id,company_id,name,region,city,address').eq('company_id', companyId).order('sort_order')
       .then(({ data }) => setLocations((data as Location[]) ?? []))
-    supabase.from('payment_methods').select('id,company_id,label').eq('company_id', companyId).order('label')
-      .then(({ data }) => setPaymentMethods((data as PaymentMethod[]) ?? []))
-  }, [companyId])
+    supabase.from('payment_methods').select('id,company_id,label,notes').eq('company_id', companyId).order('label')
+      .then(({ data }) => {
+        const methods = (data as PaymentMethod[]) ?? []
+        setPaymentMethods(methods)
+        const location = locations.find(value => value.id === locationId)
+        const matchedCard = location && methods.find(method => `${method.notes ?? ''} ${method.label}`.toLowerCase().includes(location.name.toLowerCase()))
+        if (!requestId && cardLinked && matchedCard) {
+          setPaymentMethodId(matchedCard.id)
+          setCardLast4(matchedCard.label.match(/(\d{4})(?!.*\d)/)?.[1] ?? '')
+        }
+      })
+  }, [companyId, locationId, locations, cardLinked, requestId])
 
   const itemById = useMemo(() => Object.fromEntries(items.map(item => [item.id, item])), [items])
   const selectedLocation = locations.find(location => location.id === locationId)
@@ -382,6 +418,7 @@ export default function NewPurchasePage() {
       currency,
       payment_method_id: paymentMethodId || null,
       card_last4_snapshot: card || null,
+      expected_delivery_date: expectedDeliveryDate || null,
       status: 'draft',
       created_by_user_id: user.id,
       created_by_email: user.email,
@@ -394,6 +431,22 @@ export default function NewPurchasePage() {
     }
 
     const warnings: string[] = []
+    if (requestId) {
+      const { error: requestError } = await supabase.from('purchase_requests').update({
+        status: 'awaiting_bookkeeping',
+        vendor: vendorName.trim() || null,
+        actual_quantity: numberOrNull(lines[0]?.quantity ?? ''),
+        order_date: orderDate || null,
+        order_number: orderNumber.trim() || null,
+        expected_delivery_date: expectedDeliveryDate || null,
+        subtotal: numberOrNull(subtotal), tax: numberOrNull(tax), shipping: numberOrNull(shipping), total: numberOrNull(total),
+        currency, payment_method_id: paymentMethodId || null, purchased_by: user.email,
+      }).eq('id', requestId)
+      if (requestError) warnings.push(`Request status: ${requestError.message}`)
+      const { error: linkError } = await supabase.from('purchases').update({ purchase_request_id: requestId }).eq('id', purchase.id)
+      if (linkError) warnings.push(`Request link: ${linkError.message}`)
+    }
+
     const persistedLines = lines.filter(line => line.rawVendorProductName.trim())
     let insertedLineIds: string[] = []
     if (persistedLines.length) {
@@ -558,6 +611,7 @@ export default function NewPurchasePage() {
           <Field label="Order Date">
             <input type="date" value={orderDate} onChange={event => setOrderDate(event.target.value)} className={inputClass} />
           </Field>
+          <Field label="Expected Delivery"><input type="date" value={expectedDeliveryDate} onChange={event => setExpectedDeliveryDate(event.target.value)} className={inputClass} /></Field>
           <Field label="Order Number">
             <input value={orderNumber} onChange={event => setOrderNumber(event.target.value)} className={inputClass} />
           </Field>
@@ -576,11 +630,22 @@ export default function NewPurchasePage() {
           <Field label="Payment Method">
             <select value={paymentMethodId} onChange={event => {
               const nextId = event.target.value
+              setCardLinked(false)
               setPaymentMethodId(nextId)
               const method = paymentMethods.find(value => value.id === nextId)
               const last4 = method?.label.match(/(\d{4})(?!.*\d)/)?.[1]
-              if (last4) setCardLast4(current => current || last4)
+              if (last4) setCardLast4(last4)
             }} className={inputClass}><option value="">Select</option>{paymentMethods.map(method => <option key={method.id} value={method.id}>{method.label}</option>)}</select>
+            <button type="button" className="mt-1 text-xs text-signal-pos underline" onClick={() => {
+              const next = !cardLinked
+              setCardLinked(next)
+              const location = locations.find(value => value.id === locationId)
+              const matchedCard = location && paymentMethods.find(method => `${method.notes ?? ''} ${method.label}`.toLowerCase().includes(location.name.toLowerCase()))
+              if (next && matchedCard) {
+                setPaymentMethodId(matchedCard.id)
+                setCardLast4(matchedCard.label.match(/(\d{4})(?!.*\d)/)?.[1] ?? '')
+              }
+            }}>{cardLinked ? 'Unlink auto card' : 'Link facility card'}</button>
           </Field>
           <Field label="Subtotal"><MoneyInput value={subtotal} onChange={setSubtotal} /></Field>
           <Field label="Tax"><MoneyInput value={tax} onChange={setTax} /></Field>
@@ -676,6 +741,7 @@ export default function NewPurchasePage() {
         </div>
       )}
 
+      {requestId && <p className="text-sm text-ink-muted">This purchase will be linked to request {requestId} and update its delivery details.</p>}
       <div className="flex justify-end">
         <button type="button" onClick={saveDraft} disabled={saving} className="px-5 py-2.5 text-sm text-white bg-ink rounded-lg hover:bg-ink/90 disabled:bg-ink-faint">
           {saving ? 'Saving Draft...' : 'Save Purchase Draft'}
