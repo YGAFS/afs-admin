@@ -132,6 +132,8 @@ export default function NewPurchasePage() {
   const [shippingLocationText, setShippingLocationText] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [description, setDescription] = useState('Office Supplies')
+  const [purchaseTitle, setPurchaseTitle] = useState('')
+  const [purchaseNotes, setPurchaseNotes] = useState('')
   const [subtotal, setSubtotal] = useState('')
   const [tax, setTax] = useState('')
   const [shipping, setShipping] = useState('')
@@ -172,6 +174,7 @@ export default function NewPurchasePage() {
       setOrderNumber(request.order_number ?? '')
       setExpectedDeliveryDate(request.expected_delivery_date ?? '')
       setDescription(request.item_name)
+      setPurchaseTitle(request.item_name)
       setSubtotal(request.subtotal == null ? '' : String(request.subtotal))
       setTax(request.tax == null ? '' : String(request.tax))
       setShipping(request.shipping == null ? '' : String(request.shipping))
@@ -220,8 +223,8 @@ export default function NewPurchasePage() {
   }, [requestId, cardLinked, selectedLocation, paymentMethods])
   const companyLabel = companyId.toUpperCase()
   const money = total ? `${currency === 'USD' ? 'US$' : '$'}${Number(total).toFixed(2)}` : '$0.00'
-  const emailSubject = `${orderDate || 'YYYY-MM-DD'} / ${money} / card ${cardLast4 || '0000'} / ${companyLabel} ${description.trim() || 'Purchase'} (from ${vendorName.trim() || 'Vendor'}) / ${selectedLocation?.city || selectedLocation?.name || 'Location'} / ${companyLabel}/`
-  const emailBody = `Hi Timothy,\n\nPlease find the invoice below.\n\nPurchase date: ${orderDate || '-'}\nVendor: ${vendorName || '-'}\nOrder number: ${orderNumber || '-'}\nTotal: ${money}\nCompany: ${companyLabel}\nLocation: ${selectedLocation?.name || '-'}\n\nThank you.`
+  const emailSubject = `${orderDate || 'YYYY-MM-DD'} / ${money} / card ${cardLast4 || '0000'} / ${companyLabel} ${purchaseTitle.trim() || description.trim() || 'Purchase'} (from ${vendorName.trim() || 'Vendor'}) / ${selectedLocation?.city || selectedLocation?.name || 'Location'} / ${companyLabel}/`
+  const emailBody = `Hi Timothy,\n\nPlease find the invoice below.\n\nPurchase title: ${purchaseTitle.trim() || '-'}\nPurchase date: ${orderDate || '-'}\nVendor: ${vendorName || '-'}\nOrder number: ${orderNumber || '-'}\nTotal: ${money}\nCompany: ${companyLabel}\nLocation: ${selectedLocation?.name || '-'}${purchaseNotes.trim() ? `\n\nNotes: ${purchaseNotes.trim()}` : ''}\n\nThank you.`
 
   function patchLine(key: string, patch: Partial<LineDraft>) {
     setLines(current => current.map(line => line.key === key ? { ...line, ...patch } : line))
@@ -483,6 +486,8 @@ export default function NewPurchasePage() {
       // Avoid the database counter default: production has RLS enabled on
       // purchase_counters, so the authenticated user's insert is rejected.
       purchase_number: `PUR-${new Date().getFullYear()}-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
+      title: purchaseTitle.trim() || null,
+      notes: purchaseNotes.trim() || null,
       company_id: companyId,
       location_id: locationId || null,
       shipping_location_text: selectedLocation?.name ?? null,
@@ -699,10 +704,21 @@ export default function NewPurchasePage() {
             <select value={locationId} onChange={event => setLocationId(event.target.value)} className={fieldClass(showMissingFields && !locationId)}><option value="">Select</option>{locations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}</select>
           </Field>
           <Field label="Category">
-            <select value={categoryId} onChange={event => setCategoryId(event.target.value)} className={inputClass}><option value="">Select</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select>
+            <select value={categoryId} onChange={event => {
+              const nextCategoryId = event.target.value
+              setCategoryId(nextCategoryId)
+              const nextCategory = categories.find(category => category.id === nextCategoryId)
+              if (nextCategory) setDescription(nextCategory.name)
+            }} className={inputClass}><option value="">Select</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select>
           </Field>
           <Field label="Email Description" className="md:col-span-2">
             <input value={description} onChange={event => setDescription(event.target.value)} className={inputClass} placeholder="Office Supplies" />
+          </Field>
+          <Field label="Purchase Title" className="md:col-span-2">
+            <input value={purchaseTitle} onChange={event => setPurchaseTitle(event.target.value)} className={inputClass} placeholder="What should this purchase be called?" />
+          </Field>
+          <Field label="Notes" className="md:col-span-2">
+            <textarea value={purchaseNotes} onChange={event => setPurchaseNotes(event.target.value)} className={`${inputClass} min-h-20 resize-y`} placeholder="Optional notes for this purchase" />
           </Field>
           <Field label="Payment Method">
             <select value={paymentMethodId} onChange={event => {

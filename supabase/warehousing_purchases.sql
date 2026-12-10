@@ -70,6 +70,8 @@ create index if not exists item_vendor_refs_item_idx on item_vendor_refs (item_i
 create table if not exists purchases (
   id                       uuid primary key default gen_random_uuid(),
   purchase_number          text not null unique default next_purchase_number(),
+  title                    text,
+  notes                    text,
   purchase_request_id      uuid references purchase_requests(id) on delete set null,
   company_id               text not null check (company_id in ('afs', 'tnt', 'zfs')),
   location_id              uuid references utility_locations(id) on delete set null,

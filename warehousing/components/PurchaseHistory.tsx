@@ -10,6 +10,8 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://lo
 type PurchaseRow = {
   id: string
   purchase_number: string
+  title: string | null
+  notes: string | null
   company_id: string
   vendor_name: string | null
   order_date: string | null
@@ -67,7 +69,7 @@ export default function PurchaseHistory() {
       setLoadError(null)
       const { data: purchases, error: purchaseError } = await supabase
         .from('purchases')
-        .select('id,purchase_number,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,total,currency,purchase_request_id')
+        .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,total,currency,purchase_request_id')
         .order('created_at', { ascending: false })
 
       if (!active) return
@@ -112,6 +114,8 @@ export default function PurchaseHistory() {
     const term = search.trim().toLocaleLowerCase()
     const filtered = rows.filter(row => !term || [
       row.purchase_number,
+      row.title,
+      row.notes,
       row.company_id,
       row.vendor_name,
       row.order_number,
@@ -121,7 +125,7 @@ export default function PurchaseHistory() {
 
     return filtered.sort((a, b) => {
       if (sort === 'item-asc') {
-        const itemCompare = (a.item_names[0] ?? '').localeCompare(b.item_names[0] ?? '', undefined, { sensitivity: 'base' })
+        const itemCompare = (a.title || a.item_names[0] || '').localeCompare(b.title || b.item_names[0] || '', undefined, { sensitivity: 'base' })
         return itemCompare || b.created_at.localeCompare(a.created_at)
       }
       if (sort === 'created-desc') return b.created_at.localeCompare(a.created_at)
@@ -152,8 +156,9 @@ export default function PurchaseHistory() {
           : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match “{search.trim()}”.</p>
             : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[900px] text-left text-sm">
               <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Purchase', 'Company', 'Vendor', 'Order date', 'Expected delivery', 'Request', 'Total'].map(label => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead>
-              <tbody>{visibleRows.map(row => <tr key={row.id} className="border-t border-line-soft">
-                <td className="px-4 py-3"><Link href={`/purchases/${row.id}`} className="font-semibold text-ink hover:underline">{row.purchase_number}</Link>
+              <tbody>{visibleRows.map(row => <tr key={row.id} title={row.notes || undefined} className="border-t border-line-soft">
+                <td className="px-4 py-3"><Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>
+                  {row.title && <div className="mt-0.5 text-xs text-ink-muted">{row.purchase_number}</div>}
                   {row.item_names.length > 0 && <div className="mt-1 max-w-64 truncate text-xs text-ink-muted" title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
                 </td>
                 <td className="px-4 py-3">{row.company_id.toUpperCase()}</td><td className="px-4 py-3">{row.vendor_name || '—'}</td>
