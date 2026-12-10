@@ -307,9 +307,9 @@ export default function NewPurchasePage() {
 
     const plain = event.clipboardData.getData('text/plain')
     const html = event.clipboardData.getData('text/html')
-    if (html) parseInput({ html })
-    else if (plain) parseInput({ text: plain })
-    else if (acceptedFiles.length) await runOcr(acceptedFiles)
+    if (acceptedFiles.length) await runOcr(acceptedFiles)
+    else if (html?.trim()) parseInput({ html })
+    else if (plain.trim()) parseInput({ text: plain })
     if (!files.length && !plain && !html) setError('No supported image or text was found on the clipboard.')
   }
 
@@ -336,9 +336,9 @@ export default function NewPurchasePage() {
         }
       }
       const acceptedFiles = files.length ? appendFiles(files, 'screenshot') : []
-      if (htmlParts.length) parseInput({ html: htmlParts.join('\n') })
+      if (acceptedFiles.length) await runOcr(acceptedFiles)
+      else if (htmlParts.length) parseInput({ html: htmlParts.join('\n') })
       else if (textParts.length) parseInput({ text: textParts.join('\n') })
-      else if (acceptedFiles.length) await runOcr(acceptedFiles)
       if (!acceptedFiles.length && !textParts.length && !htmlParts.length) throw new Error('No supported clipboard content was found.')
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not read the clipboard.')

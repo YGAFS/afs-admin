@@ -71,6 +71,15 @@ function labeledAmount(text: string, labels: RegExp[], ocrMode = false) {
   return undefined
 }
 
+function lastMoneyAmount(text: string, ocrMode = false) {
+  const matches = [...text.matchAll(/(?:CA|US|CAD|USD)?\s*[\$S]\s*([0-9Oo,]+(?:[.,][0-9Oo]{1,2})?)/gi)]
+  for (const match of matches.reverse()) {
+    const parsed = amount(match[1]?.replace(/,(?=\d{2}$)/, '.'), ocrMode)
+    if (parsed !== undefined) return parsed
+  }
+  return undefined
+}
+
 function summedTax(text: string, ocrMode = false) {
   const rows = text.split(/\n+/).map(row => row.trim()).filter(Boolean)
   const values: number[] = []
@@ -119,7 +128,8 @@ function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurc
     const totalMatch = pricedRow.match(/\$\s*([\d,]+\.\d{2})/)
     if (!totalMatch) continue
     const quantity = pricedRow.match(/(?:^|\s)(\d{1,4})\s+\$\s*[\d,]+\.\d{2}/)?.[1]
-    const name = contextRows.join(' ')
+      ?? pricedRow.match(/\bpc\s*(\d{1,4})\s+\$\s*[\d,]+\.\d{2}/i)?.[1]
+    const name = pricedRow
       .replace(/\b\d{1,4}\s+\$\s*[\d,]+\.\d{2}/g, ' ')
       .replace(/\$\s*[\d,]+\.\d{2}/g, ' ')
       .replace(/\b\d+\s*(?:pc|pcs)\s*\d+\b/gi, ' ')
@@ -207,11 +217,13 @@ export const amazonParser: PurchaseParser = {
   id: 'amazon',
   canParse(input) {
     const value = `${input.html ?? ''}\n${input.text ?? ''}\n${input.ocrText ?? ''}`.toLowerCase()
-    return value.includes('amazon') || /order\s+(?:number|#).*\d{3}\s*-\s*\d{7}\s*-\s*\d{7}/i.test(value) || /your invoice[\s\S]*?for order/i.test(value) || /invoice\s*#.*order\s*#/i.test(value)
+    const hasOrderNumber = /order\s*(?:number|#)\s*[:#-]?\s*[a-z0-9-]{6,}/i.test(value)
+    const hasInvoiceLines = /\bsku\s*:/i.test(value) || /grand\s*total/i.test(value)
+    return value.includes('amazon') || /order\s+(?:number|#).*\d{3}\s*-\s*\d{7}\s*-\s*\d{7}/i.test(value) || /your invoice[\s\S]*?for order/i.test(value) || /invoice\s*#.*order\s*#/i.test(value) || hasOrderNumber && hasInvoiceLines
   },
   parse(input): ParsedPurchaseSuggestion {
     const { text, htmlLines } = source(input)
-    const genericInvoice = /your invoice[\s\S]*?for order/i.test(text)
+    const genericInvoice = !/\bamazon\b/i.test(text)
     const ocrMode = !!input.ocrText && !input.text && !input.html
     const subtotal = labeledAmount(text, [/item\(s\) subtotal/, /items? subtotal/, /subtotal/], ocrMode)
     const parsedLines = textLines(text, subtotal, ocrMode)
@@ -231,7 +243,7 @@ export const amazonParser: PurchaseParser = {
       subtotal,
       tax: summedTax(text, ocrMode),
       shipping: labeledAmount(text, [/shipping\s*&\s*handling/, /shipping/], ocrMode),
-      total: labeledAmount(text, [/grand total\s*\(incl\.?\s*tax\)/, /grand total/, /order total/, /total/], ocrMode),
+      total: labeledAmount(text, [/grand total\s*\(\s*incl\.?\s*tax\s*\)/, /grand total/, /order total/, /total/], ocrMode) ?? lastMoneyAmount(text, ocrMode),
       currency: /\bUSD\b|US\$/i.test(text) ? 'USD' : 'CAD',
       cardLast4: cardMatch?.[1],
       shippingLocationText: extractShippingLocation(text),
