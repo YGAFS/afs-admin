@@ -221,6 +221,14 @@ export default function NewPurchasePage() {
     setPaymentMethodId(matchedCard.id)
     setCardLast4(matchedCard.label.match(/(\d{4})(?!.*\d)/)?.[1] ?? '')
   }, [requestId, cardLinked, selectedLocation, paymentMethods])
+
+  useEffect(() => {
+    if (!cardLinked || !/^\d{4}$/.test(cardLast4)) return
+    const matchingMethods = paymentMethods.filter(method => method.label.match(/(\d{4})(?!.*\d)/)?.[1] === cardLast4)
+    const facilityMatch = selectedLocation && matchingMethods.find(method => `${method.notes ?? ''} ${method.label}`.toLowerCase().includes(selectedLocation.name.toLowerCase()))
+    const matchedCard = facilityMatch ?? matchingMethods[0]
+    if (matchedCard && paymentMethodId !== matchedCard.id) setPaymentMethodId(matchedCard.id)
+  }, [cardLast4, cardLinked, paymentMethods, paymentMethodId, selectedLocation])
   const companyLabel = companyId.toUpperCase()
   const money = total ? `${currency === 'USD' ? 'US$' : '$'}${Number(total).toFixed(2)}` : '$0.00'
   const emailSubject = `${orderDate || 'YYYY-MM-DD'} / ${money} / card ${cardLast4 || '0000'} / ${companyLabel} ${purchaseTitle.trim() || description.trim() || 'Purchase'} (from ${vendorName.trim() || 'Vendor'}) / ${selectedLocation?.city || selectedLocation?.name || 'Location'} / ${companyLabel}/`
@@ -276,7 +284,10 @@ export default function NewPurchasePage() {
     if (suggestion.shipping !== undefined) setShipping(String(suggestion.shipping))
     if (suggestion.total !== undefined) setTotal(String(suggestion.total))
     if (suggestion.currency) setCurrency(suggestion.currency)
-    if (suggestion.cardLast4) setCardLast4(suggestion.cardLast4)
+    if (suggestion.cardLast4) {
+      setCardLast4(suggestion.cardLast4)
+      setCardLinked(true)
+    }
     if (suggestion.shippingLocationText) setShippingLocationText(suggestion.shippingLocationText)
 
     if (suggestion.lines.length) {

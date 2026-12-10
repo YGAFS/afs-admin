@@ -170,7 +170,6 @@ export default function PurchaseHistory() {
               <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Purchase', 'Company', 'Vendor', 'Order date', 'Expected delivery', 'Request', 'Total'].map(label => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead>
               <tbody>{visibleRows.map(row => <tr key={row.id} title={row.notes || undefined} className="border-t border-line-soft">
                 <td className="px-4 py-3"><Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>
-                  {row.title && <div className="mt-0.5 text-xs text-ink-muted">{row.purchase_number}</div>}
                   {row.item_names.length > 0 && <div className="mt-1 max-w-64 truncate text-xs text-ink-muted" title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
                 </td>
                 <td className="px-4 py-3">{row.company_id.toUpperCase()}</td><td className="px-4 py-3">{row.vendor_name || '—'}</td>

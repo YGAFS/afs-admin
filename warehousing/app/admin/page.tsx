@@ -41,6 +41,7 @@ export default function AdminPage() {
       </Link>
       <LanguagePanel locale={locale} canManageLocale={canManageLocale} setLocale={setLocale} />
       <BookkeepingEmailPanel locale={locale} />
+      <PaymentMethodsPanel />
       <RoleAccessPanel locale={locale} />
     </>
   ) : (
@@ -54,6 +55,96 @@ export default function AdminPage() {
   return (
     <AdminWorkspace section={section} direct={direct} settings={settings} />
   )
+}
+
+type ManagedPaymentMethod = { id: string; company_id: 'afs' | 'tnt' | 'zfs'; label: string; notes: string | null }
+
+function PaymentMethodsPanel() {
+  const [rows, setRows] = useState<ManagedPaymentMethod[]>([])
+  const [companyId, setCompanyId] = useState<ManagedPaymentMethod['company_id']>('afs')
+  const [label, setLabel] = useState('')
+  const [last4, setLast4] = useState('')
+  const [facility, setFacility] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+
+  useEffect(() => { void load() }, [])
+
+  async function load() {
+    const { data, error: loadError } = await supabase.from('payment_methods').select('id,company_id,label,notes').order('company_id').order('label')
+    if (loadError) setError(loadError.message)
+    else setRows((data as ManagedPaymentMethod[]) ?? [])
+  }
+
+  async function addCard() {
+    if (!label.trim() || !/^\d{4}$/.test(last4)) {
+      setError('Enter a card name and exactly four digits.')
+      return
+    }
+    setSaving(true); setError(null); setMessage(null)
+    const { error: insertError } = await supabase.from('payment_methods').insert({
+      company_id: companyId,
+      label: `${label.trim()} •••• ${last4}`,
+      holder_name: label.trim(),
+      card_brand: null,
+      bank_name: null,
+      is_auto: true,
+      notes: facility.trim() || null,
+    })
+    setSaving(false)
+    if (insertError) { setError(insertError.message); return }
+    setLabel(''); setLast4(''); setFacility(''); setMessage('Card added.')
+    await load()
+  }
+
+  async function saveRow(row: ManagedPaymentMethod) {
+    setBusyId(row.id); setError(null); setMessage(null)
+    const { error: saveError } = await supabase.from('payment_methods').update({ company_id: row.company_id, label: row.label.trim(), notes: row.notes?.trim() || null }).eq('id', row.id)
+    setBusyId(null)
+    if (saveError) { setError(saveError.message); return }
+    setMessage('Card settings saved.')
+    await load()
+  }
+
+  async function deleteRow(row: ManagedPaymentMethod) {
+    if (!window.confirm(`Remove ${row.label}? Existing purchases will keep their saved card snapshot.`)) return
+    setBusyId(row.id); setError(null); setMessage(null)
+    const { error: deleteError } = await supabase.from('payment_methods').delete().eq('id', row.id)
+    setBusyId(null)
+    if (deleteError) { setError(deleteError.message); return }
+    setRows(current => current.filter(value => value.id !== row.id))
+    setMessage('Card removed.')
+  }
+
+  function patchRow(id: string, patch: Partial<ManagedPaymentMethod>) {
+    setRows(current => current.map(row => row.id === id ? { ...row, ...patch } : row))
+  }
+
+  const inputClass = 'min-w-0 rounded-lg border border-line px-3 py-2 text-sm'
+  return <section className="space-y-4 rounded-xl border border-line-soft bg-white p-6">
+    <div><h2 className="text-sm font-semibold text-ink">Purchase Cards</h2><p className="mt-0.5 text-xs text-ink-faint">Save company cards by their last four digits. No full card number is stored. Add the facility name to link it to a warehouse.</p></div>
+    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <select aria-label="Company" value={companyId} onChange={event => setCompanyId(event.target.value as ManagedPaymentMethod['company_id'])} className={inputClass}><option value="afs">AFS</option><option value="tnt">TNT</option><option value="zfs">ZFS</option></select>
+      <input aria-label="Card name" value={label} onChange={event => setLabel(event.target.value)} placeholder="RBC Business Visa" className={inputClass} />
+      <input aria-label="Card last four digits" inputMode="numeric" maxLength={4} value={last4} onChange={event => setLast4(event.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="Last 4 digits" className={inputClass} />
+      <input aria-label="Linked facility" value={facility} onChange={event => setFacility(event.target.value)} placeholder="Facility (e.g. Surrey)" className={inputClass} />
+    </div>
+    <button type="button" onClick={addCard} disabled={saving} className="rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{saving ? 'Adding...' : 'Add Card'}</button>
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {message && <p role="status" className="text-sm text-green-700">{message}</p>}
+    <div className="space-y-2">
+      {rows.map(row => <div key={row.id} className="grid gap-2 rounded-lg border border-line-soft p-3 sm:grid-cols-[110px_minmax(150px,1fr)_minmax(130px,.8fr)_auto_auto]">
+        <select aria-label="Card company" value={row.company_id} onChange={event => patchRow(row.id, { company_id: event.target.value as ManagedPaymentMethod['company_id'] })} className={inputClass}><option value="afs">AFS</option><option value="tnt">TNT</option><option value="zfs">ZFS</option></select>
+        <input aria-label="Card label" value={row.label} onChange={event => patchRow(row.id, { label: event.target.value })} className={inputClass} />
+        <input aria-label="Linked facility" value={row.notes ?? ''} onChange={event => patchRow(row.id, { notes: event.target.value })} placeholder="Facility link" className={inputClass} />
+        <button type="button" onClick={() => saveRow(row)} disabled={busyId === row.id} className="rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Save</button>
+        <button type="button" onClick={() => void deleteRow(row)} disabled={busyId === row.id} className="rounded-lg border border-line px-3 py-2 text-xs text-red-700 disabled:opacity-50">Remove</button>
+      </div>)}
+      {!rows.length && <p className="text-sm text-ink-faint">No purchase cards configured.</p>}
+    </div>
+  </section>
 }
 
 function LanguagePanel({ locale, canManageLocale, setLocale }: { locale: UiLanguage; canManageLocale: boolean; setLocale: (locale: UiLanguage) => Promise<boolean> }) {

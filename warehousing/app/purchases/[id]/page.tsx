@@ -3,7 +3,7 @@
 export const dynamic = 'force-dynamic'
 
 import Link from 'next/link'
-import { useParams } from 'next/navigation'
+import { useParams, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { useAuth } from '@/app/providers'
@@ -101,6 +101,7 @@ function numberOrNull(value: string) {
 
 export default function PurchaseDetailPage() {
   const { id } = useParams() as { id: string }
+  const router = useRouter()
   const { role, user } = useAuth()
   const [purchase, setPurchase] = useState<Purchase | null>(null)
   const [lines, setLines] = useState<Line[]>([])
@@ -117,6 +118,7 @@ export default function PurchaseDetailPage() {
   const [lineDrafts, setLineDrafts] = useState<LineDraft[]>([])
   const [bookkeepingEmail, setBookkeepingEmail] = useState('')
   const [sendingEmail, setSendingEmail] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [emailMessage, setEmailMessage] = useState<string | null>(null)
 
   useEffect(() => {
@@ -168,6 +170,7 @@ export default function PurchaseDetailPage() {
   }, [])
 
   const canEdit = !!purchase && !!user?.id && purchase.created_by_user_id === user.id
+  const canDelete = !!purchase && (role === 'admin' || (!!user?.id && purchase.created_by_user_id === user.id))
   const canNotifyBookkeeping = !!purchase && (role === 'admin' || (!!user?.id && purchase.created_by_user_id === user.id))
   const visibleLocations = locations.filter(location => location.company_id === (draft?.company_id ?? purchase?.company_id))
   const visibleMethods = paymentMethods.filter(method => method.company_id === (draft?.company_id ?? purchase?.company_id))
@@ -219,6 +222,25 @@ export default function PurchaseDetailPage() {
     } finally {
       setSendingEmail(false)
     }
+  }
+
+  async function deletePurchase() {
+    if (!purchase || !canDelete) return
+    if (!window.confirm(`Delete “${purchase.title || purchase.purchase_number}” and its saved items and attachments? This cannot be undone.`)) return
+    setDeleting(true)
+    setError(null)
+    const { data: files } = await supabase.from('purchase_attachments').select('storage_path').eq('purchase_id', purchase.id)
+    let deletion = supabase.from('purchases').delete().eq('id', purchase.id)
+    if (role !== 'admin' && user?.id) deletion = deletion.eq('created_by_user_id', user.id)
+    const { data: deleted, error: deleteError } = await deletion.select('id').maybeSingle()
+    if (deleteError || !deleted) {
+      setError(deleteError?.message ?? 'Purchase could not be deleted. Confirm that you created this record.')
+      setDeleting(false)
+      return
+    }
+    const paths = (files ?? []).map(file => file.storage_path).filter(Boolean)
+    if (paths.length) await supabase.storage.from('purchase-attachments').remove(paths)
+    router.replace('/purchases')
   }
 
   async function saveChanges() {
@@ -320,6 +342,7 @@ export default function PurchaseDetailPage() {
       <div className="flex shrink-0 flex-wrap justify-end gap-2">
         {canNotifyBookkeeping && <button type="button" onClick={sendPurchaseNotification} disabled={sendingEmail} className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink hover:bg-pill disabled:opacity-50">{sendingEmail ? 'Sending...' : 'Send Purchase Notice'}</button>}
         {canEdit && !editing && <button type="button" onClick={beginEdit} className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink hover:bg-pill">Edit Purchase</button>}
+        {canDelete && !editing && <button type="button" onClick={deletePurchase} disabled={deleting} className="rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">{deleting ? 'Deleting...' : 'Delete Purchase'}</button>}
       </div>
     </header>
 

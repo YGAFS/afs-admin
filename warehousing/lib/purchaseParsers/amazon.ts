@@ -37,6 +37,11 @@ function isoDateWithFallbackYear(value: string | undefined, fallbackYear: number
     const month = MONTHS[named[1].toLowerCase()]
     if (month) return `${fallbackYear}-${String(month).padStart(2, '0')}-${named[2].padStart(2, '0')}`
   }
+  const dayFirst = normalized.match(/\b(\d{1,2})\s+([A-Za-z]+)\b/)
+  if (dayFirst) {
+    const month = MONTHS[dayFirst[2].toLowerCase()]
+    if (month) return `${fallbackYear}-${String(month).padStart(2, '0')}-${dayFirst[1].padStart(2, '0')}`
+  }
   const numeric = normalized.match(/^(\d{1,2})[\/-](\d{1,2})$/)
   if (numeric) return `${fallbackYear}-${numeric[1].padStart(2, '0')}-${numeric[2].padStart(2, '0')}`
   return undefined
@@ -44,7 +49,7 @@ function isoDateWithFallbackYear(value: string | undefined, fallbackYear: number
 
 function extractDeliveredDate(text: string, fallbackYear: number) {
   const rows = text.split(/\n+/).map(row => row.trim()).filter(Boolean)
-  const dateSource = '(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\\s*)?(?:[A-Za-z]+\\s+\\d{1,2}(?:,?\\s+\\d{4})?|\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|\\d{4}-\\d{2}-\\d{2})'
+  const dateSource = '(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\\s*)?(?:[A-Za-z]+\\s+\\d{1,2}(?:,?\\s+\\d{4})?|\\d{1,2}\\s+[A-Za-z]+(?:\\s+\\d{4})?|\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|\\d{4}-\\d{2}-\\d{2})'
   for (let index = 0; index < rows.length; index += 1) {
     const marker = rows[index].match(/\b(delivered|delivery date|arrived|received)\b/i)
     if (!marker || marker.index == null) continue
@@ -52,7 +57,7 @@ function extractDeliveredDate(text: string, fallbackYear: number) {
     const sameLine = afterMarker.match(new RegExp(`^\\s*(?:on\\s+)?(${dateSource})`, 'i'))
     if (sameLine) return isoDateWithFallbackYear(sameLine[1], fallbackYear)
     const nextLine = rows[index + 1] ?? ''
-    const nextDate = nextLine.match(new RegExp(`^(?:on\\s+)?(${dateSource})$`, 'i'))
+    const nextDate = nextLine.match(new RegExp(`^(?:on\\s+)?(${dateSource})`, 'i'))
     if (nextDate) return isoDateWithFallbackYear(nextDate[1], fallbackYear)
   }
   return undefined
@@ -200,16 +205,17 @@ function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurc
 
   for (let index = 0; index < rows.length; index += 1) {
     if (!/sold by\s*:/i.test(rows[index])) continue
-    const nameParts: string[] = []
-    for (let cursor = index - 1; cursor >= Math.max(0, index - 2); cursor -= 1) {
-      const candidate = rows[cursor]
-      if (/^(arriving|delivered|order details|ship to|payment method|order summary|buy it again)/i.test(candidate)) break
-      if (/^[\$S]?\s*[0-9,.]+$/.test(candidate) || /^(qty|quantity)\s*:?\s*\d+/i.test(candidate)) continue
-      nameParts.unshift(candidate.replace(/\(\s*(?:cancel items?|write a product review|track package).*$/i, '').trim())
-    }
+    const nextSeller = rows.findIndex((row, rowIndex) => rowIndex > index && /sold by\s*:/i.test(row))
+    const blockEnd = nextSeller < 0 ? rows.length : nextSeller
+    const sellerBlock = rows.slice(index + 1, blockEnd)
+    const nameParts = rows.slice(Math.max(0, index - 3), index)
+      .filter(candidate => !/^(arriving|delivered|order details|ship to|payment method|order summary|buy it again|return items|track package|write a product review|sold by)/i.test(candidate))
+      .filter(candidate => !/^[\$S]?\s*[0-9,.]+$/.test(candidate) && !/^(qty|quantity)\s*:?\s*\d+/i.test(candidate))
+      .map(candidate => candidate.replace(/\(\s*(?:cancel items?|write a product review|track package|return items?).*$/i, '').trim())
+      .filter(Boolean)
     const name = cleanProductName(nameParts.join(' '))
     if (!name || name.length < 4) continue
-    const nearby = rows.slice(Math.max(0, index - 2), Math.min(rows.length, index + 8)).join(' ')
+    const nearby = sellerBlock.join(' ')
     const priceMatch = nearby.match(/[\$S]\s*([0-9Oo,]+(?:[.,][0-9Oo]{1,2})?)/)
     const quantityMatch = nearby.match(/(?:qty|quantity)\s*:?\s*(\d+(?:\.\d+)?)/i)
     let unitPrice = amount(priceMatch?.[1]?.replace(/,(?=\d{2}$)/, '.'), ocrMode)
@@ -218,17 +224,27 @@ function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurc
       const circledQuantity = nearby.match(/(?:^|\s)(\d{1,3})\)\s/)
       if (circledQuantity) quantity = Number(circledQuantity[1])
     }
-    if (!unitPrice && quantity && subtotal != null) unitPrice = Number((subtotal / quantity).toFixed(2))
-    if (!quantity && found.length === 0 && subtotal != null && unitPrice && unitPrice > 0) {
-      const derived = subtotal / unitPrice
-      if (Math.abs(derived - Math.round(derived)) < 0.02) quantity = Math.round(derived)
-    }
+    if (!unitPrice) continue
+    if (!quantity) quantity = 1
     found.push({
       rawVendorProductName: name,
       quantity,
       unitPrice,
       lineTotal: quantity != null && unitPrice != null ? Number((quantity * unitPrice).toFixed(2)) : undefined,
     })
+  }
+  if (subtotal != null && found.length > 1) {
+    const inferred: Array<{ index: number; quantity: number }> = []
+    found.forEach((line, index) => {
+      if (!line.unitPrice || line.unitPrice <= 0 || line.quantity !== 1) return
+      const otherTotals = found.reduce((sum, other, otherIndex) => otherIndex === index ? sum : sum + (other.unitPrice ?? 0) * (other.quantity ?? 1), 0)
+      const derived = (subtotal - otherTotals) / line.unitPrice
+      if (derived > 1 && Math.abs(derived - Math.round(derived)) < 0.02) inferred.push({ index, quantity: Math.round(derived) })
+    })
+    if (inferred.length === 1) found[inferred[0].index].quantity = inferred[0].quantity
+  }
+  for (const line of found) {
+    if (line.quantity != null && line.unitPrice != null) line.lineTotal = Number((line.quantity * line.unitPrice).toFixed(2))
   }
   return found
 }
