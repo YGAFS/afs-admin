@@ -25,6 +25,7 @@ type PurchaseRow = {
 }
 
 type SortKey = 'item-asc' | 'created-desc' | 'created-asc' | 'order-desc' | 'order-asc'
+type CompanyFilter = 'all' | 'afs' | 'tnt' | 'zfs'
 
 const SORT_OPTIONS: Array<{ value: SortKey; label: string }> = [
   { value: 'item-asc', label: 'Item name (A–Z)' },
@@ -47,6 +48,7 @@ export default function PurchaseHistory() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT)
+  const [companyFilter, setCompanyFilter] = useState<CompanyFilter>('all')
   const [preferenceLoaded, setPreferenceLoaded] = useState(false)
 
   useEffect(() => {
@@ -54,6 +56,8 @@ export default function PurchaseHistory() {
     const key = `warehousing:purchase-history-sort:${user.id}`
     const saved = localStorage.getItem(key)
     if (saved && isSortKey(saved)) setSort(saved)
+    const savedCompany = localStorage.getItem(`warehousing:purchase-history-company:${user.id}`)
+    if (savedCompany === 'all' || savedCompany === 'afs' || savedCompany === 'tnt' || savedCompany === 'zfs') setCompanyFilter(savedCompany)
     setPreferenceLoaded(true)
   }, [user?.id])
 
@@ -61,6 +65,11 @@ export default function PurchaseHistory() {
     if (!user?.id || !preferenceLoaded) return
     localStorage.setItem(`warehousing:purchase-history-sort:${user.id}`, sort)
   }, [preferenceLoaded, sort, user?.id])
+
+  useEffect(() => {
+    if (!user?.id || !preferenceLoaded) return
+    localStorage.setItem(`warehousing:purchase-history-company:${user.id}`, companyFilter)
+  }, [companyFilter, preferenceLoaded, user?.id])
 
   useEffect(() => {
     let active = true
@@ -112,7 +121,7 @@ export default function PurchaseHistory() {
 
   const visibleRows = useMemo(() => {
     const term = search.trim().toLocaleLowerCase()
-    const filtered = rows.filter(row => !term || [
+    const filtered = rows.filter(row => (companyFilter === 'all' || row.company_id === companyFilter) && (!term || [
       row.purchase_number,
       row.title,
       row.notes,
@@ -121,7 +130,7 @@ export default function PurchaseHistory() {
       row.order_number,
       row.purchase_request_id,
       ...row.item_names,
-    ].some(value => value?.toLocaleLowerCase().includes(term)))
+    ].some(value => value?.toLocaleLowerCase().includes(term))))
 
     return filtered.sort((a, b) => {
       if (sort === 'item-asc') {
@@ -134,9 +143,12 @@ export default function PurchaseHistory() {
       if (sort === 'order-desc') return purchaseDateCompare ? -purchaseDateCompare : b.created_at.localeCompare(a.created_at)
       return purchaseDateCompare || b.created_at.localeCompare(a.created_at)
     })
-  }, [rows, search, sort])
+  }, [companyFilter, rows, search, sort])
 
   return <div className="space-y-3">
+    <div className="flex gap-2 border-b border-line-soft" role="tablist" aria-label="Filter purchases by company">
+      {([['all', 'All'], ['afs', 'AFS'], ['tnt', 'TNT'], ['zfs', 'ZFS']] as Array<[CompanyFilter, string]>).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={companyFilter === value} onClick={() => setCompanyFilter(value)} className={`rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold ${companyFilter === value ? 'border-ink text-ink' : 'border-transparent text-ink-muted hover:text-ink'}`}>{label}</button>)}
+    </div>
     <div className="flex flex-col gap-3 rounded-xl border border-line-soft bg-white p-4 sm:flex-row">
       <label className="min-w-0 flex-1">
         <span className="sr-only">Search purchases</span>
@@ -153,7 +165,7 @@ export default function PurchaseHistory() {
     {loadError ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">Could not load purchases: {loadError}</p>
       : loading ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">Loading purchases...</p>
         : !rows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No recorded purchases yet.</p>
-          : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match “{search.trim()}”.</p>
+          : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
             : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[900px] text-left text-sm">
               <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Purchase', 'Company', 'Vendor', 'Order date', 'Expected delivery', 'Request', 'Total'].map(label => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead>
               <tbody>{visibleRows.map(row => <tr key={row.id} title={row.notes || undefined} className="border-t border-line-soft">

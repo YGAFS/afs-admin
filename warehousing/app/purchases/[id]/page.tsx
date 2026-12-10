@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { useAuth } from '@/app/providers'
+import { sendGraphMail, sendPendingMailAfterRedirect } from '@/lib/graphMail'
 import type { Category, CompanyId, Location, PaymentMethod } from '@/lib/types'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://localhost', process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? 'placeholder')
@@ -114,6 +115,9 @@ export default function PurchaseDetailPage() {
   const [savedMessage, setSavedMessage] = useState<string | null>(null)
   const [draft, setDraft] = useState<EditDraft | null>(null)
   const [lineDrafts, setLineDrafts] = useState<LineDraft[]>([])
+  const [bookkeepingEmail, setBookkeepingEmail] = useState('')
+  const [sendingEmail, setSendingEmail] = useState(false)
+  const [emailMessage, setEmailMessage] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -154,7 +158,17 @@ export default function PurchaseDetailPage() {
     return () => { active = false }
   }, [id])
 
+  useEffect(() => {
+    supabase.from('warehousing_settings').select('value').eq('key', 'bookkeeping_email').maybeSingle()
+      .then(({ data }) => setBookkeepingEmail(data?.value?.trim() ?? ''))
+    void sendPendingMailAfterRedirect().then(result => {
+      if (result.sent) setEmailMessage('Purchase notification sent to Bookkeeping.')
+      else if (result.error) setEmailMessage(`Email was not sent: ${result.error}`)
+    })
+  }, [])
+
   const canEdit = !!purchase && !!user?.id && purchase.created_by_user_id === user.id
+  const canNotifyBookkeeping = !!purchase && (role === 'admin' || (!!user?.id && purchase.created_by_user_id === user.id))
   const visibleLocations = locations.filter(location => location.company_id === (draft?.company_id ?? purchase?.company_id))
   const visibleMethods = paymentMethods.filter(method => method.company_id === (draft?.company_id ?? purchase?.company_id))
 
@@ -173,6 +187,38 @@ export default function PurchaseDetailPage() {
 
   function updateLine(index: number, patch: Partial<LineDraft>) {
     setLineDrafts(current => current.map((line, lineIndex) => lineIndex === index ? { ...line, ...patch } : line))
+  }
+
+  async function sendPurchaseNotification() {
+    if (!purchase) return
+    setEmailMessage(null)
+    if (!bookkeepingEmail) {
+      setEmailMessage('Bookkeeping email is not configured. Set it on the Admin page.')
+      return
+    }
+    setSendingEmail(true)
+    try {
+      const subjectTitle = purchase.title || purchase.vendor_name || purchase.purchase_number
+      const body = [
+        'A purchase was recorded.',
+        '',
+        `Purchase: ${purchase.purchase_number}`,
+        `Title: ${purchase.title || '-'}`,
+        `Company: ${purchase.company_id.toUpperCase()}`,
+        `Vendor: ${purchase.vendor_name || '-'}`,
+        `Purchase date: ${purchase.order_date || '-'}`,
+        `Delivery date: ${purchase.expected_delivery_date || '-'}`,
+        `Total: ${purchase.total == null ? '-' : `${purchase.currency} ${Number(purchase.total).toFixed(2)}`}`,
+        '',
+        `Open purchase: ${window.location.origin}/purchases/${purchase.id}`,
+      ].join('\n')
+      await sendGraphMail({ to: bookkeepingEmail, subject: `[Purchase Notification] ${subjectTitle}`, body })
+      setEmailMessage('Purchase notification sent to Bookkeeping.')
+    } catch (caught) {
+      setEmailMessage(caught instanceof Error ? caught.message : 'Could not send the purchase notification.')
+    } finally {
+      setSendingEmail(false)
+    }
   }
 
   async function saveChanges() {
@@ -271,11 +317,15 @@ export default function PurchaseDetailPage() {
     <Link href="/purchases" className="text-sm text-ink-muted underline">← Recorded Purchases</Link>
     <header className="flex items-start justify-between gap-4">
       <div><p className="text-sm text-ink-muted">{purchase.company_id.toUpperCase()} · {purchase.order_date || 'Date not entered'}</p><h1 className="mt-1 text-xl font-bold text-ink">{purchase.title || purchase.purchase_number}</h1>{purchase.title && <p className="mt-1 text-xs text-ink-faint">{purchase.purchase_number}</p>}<p className="mt-1 text-sm">{purchase.vendor_name || 'Vendor not entered'}{purchase.order_number ? ` · Order ${purchase.order_number}` : ''}</p></div>
-      {canEdit && !editing && <button type="button" onClick={beginEdit} className="shrink-0 rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink hover:bg-pill">Edit Purchase</button>}
+      <div className="flex shrink-0 flex-wrap justify-end gap-2">
+        {canNotifyBookkeeping && <button type="button" onClick={sendPurchaseNotification} disabled={sendingEmail} className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink hover:bg-pill disabled:opacity-50">{sendingEmail ? 'Sending...' : 'Send Purchase Notice'}</button>}
+        {canEdit && !editing && <button type="button" onClick={beginEdit} className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink hover:bg-pill">Edit Purchase</button>}
+      </div>
     </header>
 
     {savedMessage && <p role="status" className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">{savedMessage}</p>}
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+    {emailMessage && <p role="status" className="rounded-lg border border-line-soft bg-white px-4 py-3 text-sm text-ink-muted">{emailMessage}</p>}
 
     {editing && draft ? <>
       <section className="space-y-4 rounded-xl border border-line-soft bg-white p-5">

@@ -269,6 +269,7 @@ export default function NewPurchasePage() {
   function applySuggestion(suggestion: ParsedPurchaseSuggestion, sourceText: string) {
     if (suggestion.vendorName) setVendorName(suggestion.vendorName)
     if (suggestion.orderDate) setOrderDate(suggestion.orderDate)
+    if (suggestion.expectedDeliveryDate) setExpectedDeliveryDate(suggestion.expectedDeliveryDate)
     if (suggestion.orderNumber) setOrderNumber(suggestion.orderNumber)
     if (suggestion.subtotal !== undefined) setSubtotal(String(suggestion.subtotal))
     if (suggestion.tax !== undefined) setTax(String(suggestion.tax))
@@ -296,7 +297,7 @@ export default function NewPurchasePage() {
     })
     if (possibleLocation) setLocationId(current => current || possibleLocation.id)
 
-    const extracted = [suggestion.vendorName, suggestion.orderDate, suggestion.orderNumber, suggestion.total, suggestion.cardLast4, suggestion.shippingLocationText]
+    const extracted = [suggestion.vendorName, suggestion.orderDate, suggestion.expectedDeliveryDate, suggestion.orderNumber, suggestion.total, suggestion.cardLast4, suggestion.shippingLocationText]
       .filter(value => value !== undefined).length
     const warning = suggestion.warnings.length ? ` ${suggestion.warnings.join(' ')}` : ''
     setParseMessage(suggestion.parserId

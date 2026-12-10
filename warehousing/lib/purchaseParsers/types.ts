@@ -11,6 +11,7 @@ export type ParsedPurchaseSuggestion = {
   parserId: string | null
   vendorName?: string
   orderDate?: string
+  expectedDeliveryDate?: string
   orderNumber?: string
   subtotal?: number
   tax?: number

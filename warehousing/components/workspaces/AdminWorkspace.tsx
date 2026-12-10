@@ -26,7 +26,7 @@ export default function AdminWorkspace({ section, direct, settings }: {
   return (
     <div className="p-6 space-y-6 max-w-6xl">
       <header className="border-b border-line-soft pb-5">
-        <p className="text-xs font-semibold text-ink-muted">AFS / TNT / ZFS</p>
+        {section !== 'history' && <p className="text-xs font-semibold text-ink-muted">AFS / TNT / ZFS</p>}
         <h1 className="text-2xl font-bold tracking-tight text-ink mt-1">{sectionTitles[section]}</h1>
       </header>
       <AdminWorkspaceContent section={section} direct={direct} settings={settings} />
