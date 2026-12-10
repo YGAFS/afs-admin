@@ -100,6 +100,23 @@ function htmlToText(html: string) {
   return new DOMParser().parseFromString(html, 'text/html').body.innerText
 }
 
+async function embeddedImageFiles(html: string) {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const files: File[] = []
+  for (const [index, image] of Array.from(doc.querySelectorAll<HTMLImageElement>('img[src]')).entries()) {
+    const src = image.getAttribute('src') ?? ''
+    if (!src.startsWith('data:image/')) continue
+    try {
+      const response = await fetch(src)
+      const blob = await response.blob()
+      if (blob.type.startsWith('image/')) files.push(new File([blob], `clipboard-image-${index + 1}.png`, { type: blob.type }))
+    } catch {
+      // Ignore inaccessible embedded images; the HTML/text parser remains available.
+    }
+  }
+  return files
+}
+
 export default function NewPurchasePage() {
   const { user, role } = useAuth()
   const searchParams = useSearchParams()
@@ -247,31 +264,27 @@ export default function NewPurchasePage() {
   }
 
   function applySuggestion(suggestion: ParsedPurchaseSuggestion, sourceText: string) {
-    if (suggestion.vendorName) setVendorName(current => current || suggestion.vendorName || '')
-    if (suggestion.orderDate) setOrderDate(current => current || suggestion.orderDate || '')
-    if (suggestion.orderNumber) setOrderNumber(current => current || suggestion.orderNumber || '')
-    if (suggestion.subtotal !== undefined) setSubtotal(current => current || String(suggestion.subtotal))
-    if (suggestion.tax !== undefined) setTax(current => current || String(suggestion.tax))
-    if (suggestion.shipping !== undefined) setShipping(current => current || String(suggestion.shipping))
-    if (suggestion.total !== undefined) setTotal(current => current || String(suggestion.total))
+    if (suggestion.vendorName) setVendorName(suggestion.vendorName)
+    if (suggestion.orderDate) setOrderDate(suggestion.orderDate)
+    if (suggestion.orderNumber) setOrderNumber(suggestion.orderNumber)
+    if (suggestion.subtotal !== undefined) setSubtotal(String(suggestion.subtotal))
+    if (suggestion.tax !== undefined) setTax(String(suggestion.tax))
+    if (suggestion.shipping !== undefined) setShipping(String(suggestion.shipping))
+    if (suggestion.total !== undefined) setTotal(String(suggestion.total))
     if (suggestion.currency) setCurrency(suggestion.currency)
-    if (suggestion.cardLast4) setCardLast4(current => current || suggestion.cardLast4 || '')
-    if (suggestion.shippingLocationText) setShippingLocationText(current => current || suggestion.shippingLocationText || '')
+    if (suggestion.cardLast4) setCardLast4(suggestion.cardLast4)
+    if (suggestion.shippingLocationText) setShippingLocationText(suggestion.shippingLocationText)
 
     if (suggestion.lines.length) {
-      setLines(current => {
-        const currentIsEmpty = current.length === 1 && !current[0].rawVendorProductName.trim()
-        const parsed = suggestion.lines.map(line => ({
-          ...emptyLine(),
-          rawVendorProductName: line.rawVendorProductName,
-          vendorSku: line.vendorSku ?? '',
-          productUrl: line.productUrl ?? '',
-          quantity: line.quantity == null ? '1' : String(line.quantity),
-          unitPrice: line.unitPrice == null ? '' : String(line.unitPrice),
-          lineTotal: line.lineTotal == null ? '' : String(line.lineTotal),
-        }))
-        return currentIsEmpty ? parsed : [...current, ...parsed]
-      })
+      setLines(suggestion.lines.map(line => ({
+        ...emptyLine(),
+        rawVendorProductName: line.rawVendorProductName,
+        vendorSku: line.vendorSku ?? '',
+        productUrl: line.productUrl ?? '',
+        quantity: line.quantity == null ? '1' : String(line.quantity),
+        unitPrice: line.unitPrice == null ? '' : String(line.unitPrice),
+        lineTotal: line.lineTotal == null ? '' : String(line.lineTotal),
+      })))
     }
 
     const possibleLocation = locations.find(location => {
@@ -338,7 +351,20 @@ export default function NewPurchasePage() {
     const plain = event.clipboardData.getData('text/plain')
     const html = event.clipboardData.getData('text/html')
     if (acceptedFiles.length) await runOcr(acceptedFiles)
-    else if (html?.trim()) parseInput({ html })
+    else if (html?.trim()) {
+      const parsed = parsePurchaseInput({ html })
+      if (parsed.parserId) parseInput({ html })
+      else {
+        const plainParsed = plain.trim() ? parsePurchaseInput({ text: plain }) : null
+        if (plainParsed?.parserId) parseInput({ text: plain })
+        else {
+          const imageFiles = await embeddedImageFiles(html)
+          const acceptedImages = imageFiles.length ? appendFiles(imageFiles, 'screenshot') : []
+          if (acceptedImages.length) await runOcr(acceptedImages)
+          else parseInput({ html })
+        }
+      }
+    }
     else if (plain.trim()) parseInput({ text: plain })
     if (!files.length && !plain && !html) setError('No supported image or text was found on the clipboard.')
   }
@@ -360,14 +386,29 @@ export default function NewPurchasePage() {
             files.push(new File([blob], `clipboard-${Date.now()}.${extension}`, { type }))
           } else if (type === 'text/html') {
             htmlParts.push(await blob.text())
-          } else if (type === 'text/plain' && !clipboardItem.types.includes('text/html')) {
+          } else if (type === 'text/plain') {
             textParts.push(await blob.text())
           }
         }
       }
       const acceptedFiles = files.length ? appendFiles(files, 'screenshot') : []
       if (acceptedFiles.length) await runOcr(acceptedFiles)
-      else if (htmlParts.length) parseInput({ html: htmlParts.join('\n') })
+      else if (htmlParts.length) {
+        const html = htmlParts.join('\n')
+        const parsed = parsePurchaseInput({ html })
+        if (parsed.parserId) parseInput({ html })
+        else {
+          const plain = textParts.join('\n')
+          const plainParsed = plain.trim() ? parsePurchaseInput({ text: plain }) : null
+          if (plainParsed?.parserId) parseInput({ text: plain })
+          else {
+            const imageFiles = await embeddedImageFiles(html)
+            const acceptedImages = imageFiles.length ? appendFiles(imageFiles, 'screenshot') : []
+            if (acceptedImages.length) await runOcr(acceptedImages)
+            else parseInput({ html })
+          }
+        }
+      }
       else if (textParts.length) parseInput({ text: textParts.join('\n') })
       if (!acceptedFiles.length && !textParts.length && !htmlParts.length) throw new Error('No supported clipboard content was found.')
     } catch (caught) {
