@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { useAuth } from '@/app/providers'
 import { useSearchParams } from 'next/navigation'
+import { sendGraphMail, sendPendingMailAfterRedirect } from '@/lib/graphMail'
 import { recognizeImageLocally } from '@/lib/localOcr'
 import { parsePurchaseInput, type ParsedPurchaseSuggestion, type PurchaseParseInput } from '@/lib/purchaseCapture'
 import type { Category, CompanyId, Location, PaymentMethod, PurchaseRequest } from '@/lib/types'
@@ -137,6 +138,9 @@ export default function NewPurchasePage() {
   const [ocrProgress, setOcrProgress] = useState<{ fileName: string; progress: number; status: string } | null>(null)
   const [clipboardBusy, setClipboardBusy] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [sendingEmail, setSendingEmail] = useState(false)
+  const [bookkeepingEmail, setBookkeepingEmail] = useState('')
+  const [emailMessage, setEmailMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState<{ id: string; purchaseNumber: string; warnings: string[] } | null>(null)
 
@@ -169,6 +173,15 @@ export default function NewPurchasePage() {
       .then(({ data }) => setItems((data as ItemOption[]) ?? []))
     supabase.from('item_vendor_refs').select('id,item_id,vendor_key,vendor_sku_key,product_url')
       .then(({ data }) => setVendorRefs((data as VendorRef[]) ?? []))
+    supabase.from('warehousing_settings').select('value').eq('key', 'bookkeeping_email').maybeSingle()
+      .then(({ data }) => setBookkeepingEmail(data?.value?.trim() ?? ''))
+  }, [])
+
+  useEffect(() => {
+    void sendPendingMailAfterRedirect().then(result => {
+      if (result.sent) setEmailMessage('Email sent to bookkeeping.')
+      else if (result.error) setEmailMessage(`Email was not sent: ${result.error}`)
+    })
   }, [])
 
   useEffect(() => {
@@ -195,6 +208,23 @@ export default function NewPurchasePage() {
 
   function patchLine(key: string, patch: Partial<LineDraft>) {
     setLines(current => current.map(line => line.key === key ? { ...line, ...patch } : line))
+  }
+
+  async function sendEmail() {
+    setEmailMessage(null)
+    if (!bookkeepingEmail) {
+      setEmailMessage('Bookkeeping email is not configured. Set it on the Admin page.')
+      return
+    }
+    setSendingEmail(true)
+    try {
+      await sendGraphMail({ to: bookkeepingEmail, subject: emailSubject, body: emailBody })
+      setEmailMessage('Email sent to bookkeeping.')
+    } catch (caught) {
+      setEmailMessage(caught instanceof Error ? caught.message : 'Could not send the email.')
+    } finally {
+      setSendingEmail(false)
+    }
   }
 
   function appendFiles(files: File[], attachmentType?: AttachmentType) {
@@ -409,6 +439,9 @@ export default function NewPurchasePage() {
     }
 
     const { data: purchase, error: purchaseError } = await supabase.from('purchases').insert({
+      // Avoid the database counter default: production has RLS enabled on
+      // purchase_counters, so the authenticated user's insert is rejected.
+      purchase_number: `PUR-${new Date().getFullYear()}-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
       company_id: companyId,
       location_id: locationId || null,
       shipping_location_text: selectedLocation?.name ?? null,
@@ -724,11 +757,9 @@ export default function NewPurchasePage() {
       </section>
 
       <section className="bg-white rounded-2xl border border-line-soft p-6 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-ink">4. Email Preview</h2>
-          <span className="text-xs text-ink-faint">Sending is not enabled in this milestone</span>
-        </div>
+        <h2 className="text-sm font-semibold text-ink">4. Email Preview</h2>
         <div className="border border-line-soft rounded-xl overflow-hidden">
+          <div className="bg-pill px-4 py-2 text-xs text-ink-muted">To: {bookkeepingEmail || 'Bookkeeping email not configured'}</div>
           <div className="bg-pill px-4 py-3 text-sm font-semibold text-ink break-words">{emailSubject}</div>
           <pre className="p-4 text-sm text-ink whitespace-pre-wrap font-sans">{emailBody}</pre>
           {attachments.length > 0 && <div className="px-4 py-3 border-t border-line-soft text-xs text-ink-muted">{attachments.length} attachment(s) ready</div>}
@@ -745,10 +776,16 @@ export default function NewPurchasePage() {
       )}
 
       {requestId && <p className="text-sm text-ink-muted">This purchase will be linked to request {requestId} and update its delivery details.</p>}
-      <div className="flex justify-end">
-        <button type="button" onClick={saveDraft} disabled={saving} className="px-5 py-2.5 text-sm text-white bg-ink rounded-lg hover:bg-ink/90 disabled:bg-ink-faint">
+      <div className="flex flex-col items-end gap-2">
+        {emailMessage && <p role="status" className="text-sm text-ink-muted">{emailMessage}</p>}
+        <div className="flex justify-end gap-3">
+          <button type="button" onClick={sendEmail} disabled={sendingEmail || !bookkeepingEmail} className="px-5 py-2.5 text-sm text-ink border border-line rounded-lg hover:bg-pill disabled:opacity-50">
+            {sendingEmail ? 'Sending Email...' : 'Send Email'}
+          </button>
+          <button type="button" onClick={saveDraft} disabled={saving} className="px-5 py-2.5 text-sm text-white bg-ink rounded-lg hover:bg-ink/90 disabled:bg-ink-faint">
           {saving ? 'Saving Draft...' : 'Save Purchase Draft'}
-        </button>
+          </button>
+        </div>
       </div>
     </div>
   )
