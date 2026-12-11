@@ -168,17 +168,18 @@ export default function PurchaseHistory() {
       : loading ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">Loading purchases...</p>
         : !rows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No recorded purchases yet.</p>
           : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
-            : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[1180px] text-left text-sm">
-              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total'].map(label => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead>
+            : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[1000px] table-fixed text-left text-sm">
+              <colgroup><col className="w-[7%]" /><col className="w-[23%]" /><col className="w-[11%]" /><col className="w-[11%]" /><col className="w-[13%]" /><col className="w-[17%]" /><col className="w-[7%]" /><col className="w-[11%]" /></colgroup>
+              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total'].map(label => <th key={label} className="px-2 py-3">{label}</th>)}</tr></thead>
               <tbody>{visibleRows.map(row => <tr key={row.id} title={row.notes || undefined} className="border-t border-line-soft">
-                <td className="px-4 py-3">{row.company_id.toUpperCase()}</td>
-                <td className="px-4 py-3"><Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>
-                  {row.item_names.length > 0 && <div className="mt-1 max-w-64 truncate text-xs text-ink-muted" title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
+                <td className="whitespace-nowrap px-2 py-3">{row.company_id.toUpperCase()}</td>
+                <td className="px-2 py-3"><Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block truncate font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>
+                  {row.item_names.length > 0 && <div className="mt-1 truncate text-xs text-ink-muted" title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
                 </td>
-                <td className="px-4 py-3">{row.vendor_name || '—'}</td>
-                <td className="px-4 py-3">{row.order_date || '—'}</td><td className="px-4 py-3">{row.expected_delivery_date || '—'}</td>
-                <td className="px-4 py-3">{row.created_by_email || '—'}</td><td className="px-4 py-3">{row.card_last4_snapshot || '—'}</td>
-                <td className="px-4 py-3">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td>
+                <td className="break-words px-2 py-3">{row.vendor_name || '—'}</td>
+                <td className="whitespace-nowrap px-2 py-3">{row.order_date || '—'}</td><td className="whitespace-nowrap px-2 py-3">{row.expected_delivery_date || '—'}</td>
+                <td className="px-2 py-3"><span className="block truncate" title={row.created_by_email}>{row.created_by_email || '—'}</span></td><td className="whitespace-nowrap px-2 py-3">{row.card_last4_snapshot || '—'}</td>
+                <td className="whitespace-nowrap px-2 py-3 tabular-nums">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td>
               </tr>)}</tbody>
             </table></div>}
   </div>
