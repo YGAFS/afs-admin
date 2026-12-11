@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import Link from 'next/link'
 import { createClient } from '@supabase/supabase-js'
 import { useAuth } from '@/app/providers'
+import { sendGraphMail, sendPendingMailAfterRedirect } from '@/lib/graphMail'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://localhost', process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? 'placeholder')
 
@@ -18,6 +19,7 @@ type PurchaseRow = {
   expected_delivery_date: string | null
   order_number: string | null
   created_at: string
+  created_by_user_id: string
   created_by_email: string
   card_last4_snapshot: string | null
   total: number | null
@@ -29,6 +31,8 @@ type PurchaseRow = {
 
 type SortKey = 'item-asc' | 'created-desc' | 'created-asc' | 'order-desc' | 'order-asc'
 type CompanyFilter = 'all' | 'afs' | 'tnt' | 'zfs'
+type NotificationMark = { sentAt: string; manually: boolean }
+type PurchaseContextMenu = { purchaseId: string; x: number; y: number }
 
 const SORT_OPTIONS: Array<{ value: SortKey; label: string }> = [
   { value: 'item-asc', label: 'Item name (A–Z)' },
@@ -61,6 +65,106 @@ export default function PurchaseHistory() {
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT)
   const [companyFilter, setCompanyFilter] = useState<CompanyFilter>('all')
   const [preferenceLoaded, setPreferenceLoaded] = useState(false)
+  const [bookkeepingEmail, setBookkeepingEmail] = useState('')
+  const [notificationMarks, setNotificationMarks] = useState<Record<string, NotificationMark>>({})
+  const [sendingPurchaseId, setSendingPurchaseId] = useState<string | null>(null)
+  const [actionMessage, setActionMessage] = useState<string | null>(null)
+  const [contextMenu, setContextMenu] = useState<PurchaseContextMenu | null>(null)
+  const notificationStorageKey = user?.id ? `warehousing:bookkeeper-notified:${user.id}` : null
+
+  function saveNotificationMark(purchaseId: string, manually: boolean) {
+    if (!notificationStorageKey) return
+    let current: Record<string, NotificationMark> = {}
+    try { current = JSON.parse(localStorage.getItem(notificationStorageKey) ?? '{}') as Record<string, NotificationMark> } catch {}
+    const next = { ...current, [purchaseId]: { sentAt: new Date().toISOString(), manually } }
+    setNotificationMarks(state => ({ ...state, ...next }))
+    localStorage.setItem(notificationStorageKey, JSON.stringify(next))
+  }
+
+  function clearNotificationMark(purchaseId: string) {
+    if (!notificationStorageKey) return
+    let next: Record<string, NotificationMark> = {}
+    try { next = JSON.parse(localStorage.getItem(notificationStorageKey) ?? '{}') as Record<string, NotificationMark> } catch {}
+    delete next[purchaseId]
+    setNotificationMarks(next)
+    localStorage.setItem(notificationStorageKey, JSON.stringify(next))
+  }
+
+  useEffect(() => {
+    supabase.from('warehousing_settings').select('value').eq('key', 'bookkeeping_email').maybeSingle()
+      .then(({ data }) => setBookkeepingEmail(data?.value?.trim() ?? ''))
+  }, [])
+
+  useEffect(() => {
+    if (!notificationStorageKey) return
+    try {
+      const saved = JSON.parse(localStorage.getItem(notificationStorageKey) ?? '{}') as Record<string, NotificationMark>
+      setNotificationMarks(saved && typeof saved === 'object' ? saved : {})
+    } catch {
+      setNotificationMarks({})
+    }
+  }, [notificationStorageKey])
+
+  useEffect(() => {
+    if (!user?.id) return
+    const pendingKey = 'warehousing:pending-bookkeeper-purchase'
+    const pendingPurchaseId = sessionStorage.getItem(pendingKey)
+    if (!pendingPurchaseId) return
+    let active = true
+    void sendPendingMailAfterRedirect().then(result => {
+      if (!active) return
+      sessionStorage.removeItem(pendingKey)
+      if (result.sent) {
+        saveNotificationMark(pendingPurchaseId, false)
+        setActionMessage('Purchase notice sent to Bookkeeping.')
+      } else if (result.error) {
+        setActionMessage(`Email was not sent: ${result.error}`)
+      }
+    })
+    return () => { active = false }
+  }, [user?.id, notificationStorageKey])
+
+  async function emailBookkeeper(row: PurchaseRow) {
+    if (!user?.id || row.created_by_user_id !== user.id) return
+    if (!bookkeepingEmail) {
+      setActionMessage('Bookkeeping email is not configured. Set it on the Admin page.')
+      return
+    }
+    setActionMessage(null)
+    setSendingPurchaseId(row.id)
+    sessionStorage.setItem('warehousing:pending-bookkeeper-purchase', row.id)
+    try {
+      const subject = `[Purchase Notification] ${row.title || row.vendor_name || row.purchase_number}`
+      const body = [
+        'A purchase was recorded.',
+        '',
+        `Purchase: ${row.purchase_number}`,
+        `Title: ${row.title || '-'}`,
+        `Company: ${row.company_id.toUpperCase()}`,
+        `Vendor: ${row.vendor_name || '-'}`,
+        `Purchase date: ${row.order_date || '-'}`,
+        `Delivery date: ${row.expected_delivery_date || '-'}`,
+        `Total: ${row.total == null ? '-' : `${row.currency} ${Number(row.total).toFixed(2)}`}`,
+        '',
+        `Open purchase: ${window.location.origin}/purchases/${row.id}`,
+      ].join('\n')
+      await sendGraphMail({ to: bookkeepingEmail, subject, body })
+      sessionStorage.removeItem('warehousing:pending-bookkeeper-purchase')
+      saveNotificationMark(row.id, false)
+      setActionMessage('Purchase notice sent to Bookkeeping.')
+    } catch (caught) {
+      sessionStorage.removeItem('warehousing:pending-bookkeeper-purchase')
+      setActionMessage(caught instanceof Error ? caught.message : 'Could not send the purchase notification.')
+    } finally {
+      setSendingPurchaseId(null)
+    }
+  }
+
+  function handlePurchaseContextMenu(event: MouseEvent<HTMLTableRowElement>, row: PurchaseRow) {
+    if (!user?.id || row.created_by_user_id !== user.id) return
+    event.preventDefault()
+    setContextMenu({ purchaseId: row.id, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 240)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 100)) })
+  }
 
   useEffect(() => {
     if (!user?.id) return
@@ -89,7 +193,7 @@ export default function PurchaseHistory() {
       setLoadError(null)
       const { data: purchases, error: purchaseError } = await supabase
         .from('purchases')
-        .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,created_by_email,card_last4_snapshot,total,currency,purchase_request_id,shipping_location_text,description,subtotal,tax,shipping,status,category_id,location_id,payment_method_id')
+        .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,created_by_user_id,created_by_email,card_last4_snapshot,total,currency,purchase_request_id,shipping_location_text,description,subtotal,tax,shipping,status,category_id,location_id,payment_method_id')
         .order('created_at', { ascending: false })
 
       if (!active) return
@@ -198,10 +302,13 @@ export default function PurchaseHistory() {
       : loading ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">Loading purchases...</p>
         : !rows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No recorded purchases yet.</p>
           : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
-            : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[1000px] table-fixed text-left text-sm">
-              <colgroup><col className="w-[7%]" /><col className="w-[23%]" /><col className="w-[11%]" /><col className="w-[11%]" /><col className="w-[13%]" /><col className="w-[17%]" /><col className="w-[7%]" /><col className="w-[11%]" /></colgroup>
+            : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[1100px] table-fixed text-left text-sm">
+              <colgroup><col className="w-[7%]" /><col className="w-[20%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col className="w-[15%]" /><col className="w-[6%]" /><col className="w-[20%]" /></colgroup>
               <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total'].map(label => <th key={label} className="px-2 py-3">{label}</th>)}</tr></thead>
-              <tbody>{visibleRows.map(row => <tr key={row.id} title={row.notes || undefined} className="border-t border-line-soft">
+              <tbody>{visibleRows.map(row => {
+                const isCreator = !!user?.id && row.created_by_user_id === user.id
+                const mark = notificationMarks[row.id]
+                return <tr key={row.id} title={row.notes || undefined} onContextMenu={event => handlePurchaseContextMenu(event, row)} className="border-t border-line-soft">
                 <td className="whitespace-nowrap px-2 py-3">{row.company_id.toUpperCase()}</td>
                 <td className="px-2 py-3"><Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block truncate font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>
                   {row.item_names.length > 0 && <div className="mt-1 truncate text-xs text-ink-muted" title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
@@ -209,8 +316,23 @@ export default function PurchaseHistory() {
                 <td className="break-words px-2 py-3">{row.vendor_name || '—'}</td>
                 <td className="whitespace-nowrap px-2 py-3">{row.order_date || '—'}</td><td className="whitespace-nowrap px-2 py-3">{row.expected_delivery_date || '—'}</td>
                 <td className="px-2 py-3"><span className="block truncate" title={row.created_by_email}>{row.created_by_email || '—'}</span></td><td className="whitespace-nowrap px-2 py-3">{row.card_last4_snapshot || '—'}</td>
-                <td className="whitespace-nowrap px-2 py-3 tabular-nums">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td>
-              </tr>)}</tbody>
+                <td className="px-2 py-3 tabular-nums"><div className="flex flex-wrap items-center gap-2">
+                  <span className="whitespace-nowrap">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</span>
+                  {isCreator && <>
+                    <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-1.5 py-1 text-[11px] font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Email Bookkeeper'}</button>
+                    {mark && <span title={mark.manually ? 'Marked sent manually' : `Sent ${new Date(mark.sentAt).toLocaleString()}`} className="whitespace-nowrap text-xs font-medium text-emerald-700">Sent{mark.manually ? ' ✓' : ''}</span>}
+                  </>}
+                </div></td>
+              </tr>
+              })}</tbody>
             </table></div>}
+    {actionMessage && <p role="status" className="text-sm text-ink-muted">{actionMessage}</p>}
+    {contextMenu && <>
+      <button type="button" aria-label="Close purchase actions" onClick={() => setContextMenu(null)} className="fixed inset-0 z-40 cursor-default" />
+      <div role="menu" aria-label="Purchase actions" style={{ left: contextMenu.x, top: contextMenu.y }} className="fixed z-50 min-w-56 rounded-lg border border-line bg-white p-1 shadow-lg">
+        {notificationMarks[contextMenu.purchaseId] ? <button type="button" role="menuitem" onClick={() => { clearNotificationMark(contextMenu.purchaseId); setContextMenu(null); setActionMessage('Sent status cleared.') }} className="block w-full rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-pill">Clear sent status</button>
+          : <button type="button" role="menuitem" onClick={() => { saveNotificationMark(contextMenu.purchaseId, true); setContextMenu(null); setActionMessage('Marked as sent manually.') }} className="block w-full rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-pill">Mark as sent manually</button>}
+      </div>
+    </>}
   </div>
 }
