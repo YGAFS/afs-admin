@@ -543,10 +543,10 @@ export default function PurchaseHistory() {
       : loading ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">Loading purchases...</p>
         : !rows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No recorded purchases yet.</p>
           : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
-          : <div className="mx-auto w-full overflow-x-auto rounded-xl border border-line-soft bg-white"><table className={`mx-auto w-full table-fixed text-left text-sm ${role === 'requester' ? 'min-w-[900px]' : 'min-w-[1350px]'}`}>
+          : <div className="mx-auto w-full min-w-0 overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="mx-auto w-full min-w-0 table-fixed text-left text-sm">
               {role === 'requester'
                 ? <colgroup><col className="w-[8%]" /><col className="w-[34%]" /><col className="w-[15%]" /><col className="w-[13%]" /><col className="w-[16%]" /><col className="w-[14%]" /></colgroup>
-                : <colgroup><col className="w-[7%]" /><col className="w-[18%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col className="w-[13%]" /><col className="w-[6%]" /><col className="w-[10%]" /><col className="w-[14%]" /></colgroup>}
+                : <colgroup><col className="w-[6%]" /><col className="w-[18%]" /><col className="w-[9%]" /><col className="w-[11%]" /><col className="w-[11%]" /><col className="w-[14%]" /><col className="w-[7%]" /><col className="w-[10%]" /><col className="w-[14%]" /></colgroup>}
               <thead className="bg-pill/50 text-xs text-ink-muted"><tr>
                 {['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', ...(role === 'requester' ? [] : ['Requester', 'Card last 4', 'Total']), role === 'requester' ? 'Delivery status' : 'Status / Report'].map(label => <th key={label} className={`px-2 py-3 ${label === 'Company' || label === 'Status / Report' || label === 'Delivery status' ? 'text-center' : ''} ${label === 'Total' ? 'text-right' : ''}`}>{label}</th>)}
               </tr></thead>
