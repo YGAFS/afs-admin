@@ -64,6 +64,11 @@ function splitCardLabel(label: string) {
   return match ? { card_name: match[1].trim(), last4: match[2] } : { card_name: label.trim(), last4: '' }
 }
 
+function normalizeFacilityLinks(value: string) {
+  const facilities = value.split(/[,;\n]+/).map(name => name.trim()).filter(Boolean)
+  return [...new Map(facilities.map(name => [name.toLocaleLowerCase(), name])).values()].join(', ')
+}
+
 function PaymentMethodsPanel() {
   const [rows, setRows] = useState<ManagedPaymentMethod[]>([])
   const [companyId, setCompanyId] = useState<ManagedPaymentMethod['company_id']>('afs')
@@ -96,7 +101,7 @@ function PaymentMethodsPanel() {
       card_brand: null,
       bank_name: null,
       is_auto: true,
-      notes: facility.trim() || null,
+      notes: normalizeFacilityLinks(facility) || null,
     })
     setSaving(false)
     if (insertError) { setError(insertError.message); return }
@@ -111,7 +116,7 @@ function PaymentMethodsPanel() {
     }
     setBusyId(row.id); setError(null); setMessage(null)
     const cardName = row.card_name.trim()
-    const { error: saveError } = await supabase.from('payment_methods').update({ company_id: row.company_id, label: row.last4 ? `${cardName} •••• ${row.last4}` : cardName, notes: row.notes?.trim() || null }).eq('id', row.id)
+    const { error: saveError } = await supabase.from('payment_methods').update({ company_id: row.company_id, label: row.last4 ? `${cardName} •••• ${row.last4}` : cardName, notes: normalizeFacilityLinks(row.notes ?? '') || null }).eq('id', row.id)
     setBusyId(null)
     if (saveError) { setError(saveError.message); return }
     setMessage('Card settings saved.')
@@ -134,12 +139,12 @@ function PaymentMethodsPanel() {
 
   const inputClass = 'min-w-0 rounded-lg border border-line px-3 py-2 text-sm'
   return <section className="space-y-4 rounded-xl border border-line-soft bg-white p-6">
-    <div><h2 className="text-sm font-semibold text-ink">Purchase Cards</h2><p className="mt-0.5 text-xs text-ink-faint">Save company cards by their last four digits. No full card number is stored. Add the facility name to link it to a warehouse.</p></div>
+    <div><h2 className="text-sm font-semibold text-ink">Purchase Cards</h2><p className="mt-0.5 text-xs text-ink-faint">Save company cards by their last four digits. No full card number is stored. Enter one or more facility names, separated by commas, to link a card to multiple warehouses.</p></div>
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
       <select aria-label="Company" value={companyId} onChange={event => setCompanyId(event.target.value as ManagedPaymentMethod['company_id'])} className={inputClass}><option value="afs">AFS</option><option value="tnt">TNT</option><option value="zfs">ZFS</option></select>
       <input aria-label="Card name" value={label} onChange={event => setLabel(event.target.value)} placeholder="RBC Business Visa" className={inputClass} />
       <input aria-label="Card last four digits" inputMode="numeric" maxLength={4} value={last4} onChange={event => setLast4(event.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="Last 4 digits" className={inputClass} />
-      <input aria-label="Linked facility" value={facility} onChange={event => setFacility(event.target.value)} placeholder="Facility (e.g. Surrey)" className={inputClass} />
+      <input aria-label="Linked facilities" value={facility} onChange={event => setFacility(event.target.value)} placeholder="Facilities (e.g. Cambridge, Surrey)" className={inputClass} />
     </div>
     <button type="button" onClick={addCard} disabled={saving} className="rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{saving ? 'Adding...' : 'Add Card'}</button>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
@@ -149,7 +154,7 @@ function PaymentMethodsPanel() {
         <select aria-label="Card company" value={row.company_id} onChange={event => patchRow(row.id, { company_id: event.target.value as ManagedPaymentMethod['company_id'] })} className={inputClass}><option value="afs">AFS</option><option value="tnt">TNT</option><option value="zfs">ZFS</option></select>
         <input aria-label="Card name" value={row.card_name} onChange={event => patchRow(row.id, { card_name: event.target.value })} className={inputClass} />
         <input aria-label="Card last four digits" inputMode="numeric" maxLength={4} value={row.last4} onChange={event => patchRow(row.id, { last4: event.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="Last 4 digits" className={inputClass} />
-        <input aria-label="Linked facility" value={row.notes ?? ''} onChange={event => patchRow(row.id, { notes: event.target.value })} placeholder="Facility link" className={inputClass} />
+        <input aria-label="Linked facilities" value={row.notes ?? ''} onChange={event => patchRow(row.id, { notes: event.target.value })} placeholder="Facilities (e.g. Cambridge, Surrey)" className={inputClass} />
         <button type="button" onClick={() => saveRow(row)} disabled={busyId === row.id} className="rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Save</button>
         <button type="button" onClick={() => void deleteRow(row)} disabled={busyId === row.id} className="rounded-lg border border-line px-3 py-2 text-xs text-red-700 disabled:opacity-50">Remove</button>
       </div>)}
