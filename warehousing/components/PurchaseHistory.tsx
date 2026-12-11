@@ -83,6 +83,10 @@ export default function PurchaseHistory() {
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT)
   const [companyFilter, setCompanyFilter] = useState<CompanyFilter>('all')
+  const [advancedSearchOpen, setAdvancedSearchOpen] = useState(false)
+  const [orderDateFrom, setOrderDateFrom] = useState('')
+  const [orderDateTo, setOrderDateTo] = useState('')
+  const [vendorFilter, setVendorFilter] = useState('')
   const [preferenceLoaded, setPreferenceLoaded] = useState(false)
   const [bookkeepingEmail, setBookkeepingEmail] = useState('')
   const [notificationMarks, setNotificationMarks] = useState<Record<string, NotificationMark>>({})
@@ -442,7 +446,13 @@ export default function PurchaseHistory() {
 
   const visibleRows = useMemo(() => {
     const terms = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
-    const filtered = rows.filter(row => (companyFilter === 'all' || row.company_id === companyFilter) && terms.every(term => row.search_text.includes(term)))
+    const filtered = rows.filter(row =>
+      (companyFilter === 'all' || row.company_id === companyFilter) &&
+      (!orderDateFrom || (!!row.order_date && row.order_date >= orderDateFrom)) &&
+      (!orderDateTo || (!!row.order_date && row.order_date <= orderDateTo)) &&
+      (!vendorFilter || row.vendor_name === vendorFilter) &&
+      terms.every(term => row.search_text.includes(term))
+    )
 
     return filtered.sort((a, b) => {
       if (sort === 'item-asc') {
@@ -455,25 +465,45 @@ export default function PurchaseHistory() {
       if (sort === 'order-desc') return purchaseDateCompare ? -purchaseDateCompare : b.created_at.localeCompare(a.created_at)
       return purchaseDateCompare || b.created_at.localeCompare(a.created_at)
     })
-  }, [companyFilter, rows, search, sort])
+  }, [companyFilter, orderDateFrom, orderDateTo, rows, search, sort, vendorFilter])
   const today = localDateString(new Date())
+  const vendorOptions = useMemo(() => [...new Set(rows.map(row => row.vendor_name?.trim()).filter((vendor): vendor is string => !!vendor))].sort((a, b) => a.localeCompare(b)), [rows])
+  const advancedFilterCount = [companyFilter !== 'all', !!orderDateFrom, !!orderDateTo, !!vendorFilter].filter(Boolean).length
 
   return <div className="space-y-3">
     <div className="flex gap-2 border-b border-line-soft" role="tablist" aria-label="Filter purchases by company">
       {([['all', 'All'], ['afs', 'AFS'], ['tnt', 'TNT'], ['zfs', 'ZFS']] as Array<[CompanyFilter, string]>).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={companyFilter === value} onClick={() => setCompanyFilter(value)} className={`rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold ${companyFilter === value ? 'border-ink text-ink' : 'border-transparent text-ink-muted hover:text-ink'}`}>{label}</button>)}
     </div>
-    <div className="flex flex-col gap-3 rounded-xl border border-line-soft bg-white p-4 sm:flex-row">
+    <div className="flex flex-col gap-3 rounded-xl border border-line-soft bg-white p-4 md:flex-row">
       <label className="min-w-0 flex-1">
         <span className="sr-only">Search purchases</span>
         <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search purchases, items, prices, requester..." className="w-full rounded-lg border border-line px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink/20" />
       </label>
-      <label className="flex items-center gap-2 text-sm text-ink-muted">
+      <label className="flex items-center gap-2 text-sm text-ink-muted md:shrink-0">
         <span className="shrink-0">Sort by</span>
         <select value={sort} onChange={event => setSort(event.target.value as SortKey)} className="rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-ink/20">
           {SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label>
+      <button type="button" onClick={() => setAdvancedSearchOpen(open => !open)} aria-expanded={advancedSearchOpen} aria-controls="purchase-advanced-search" className="rounded-lg border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-pill md:shrink-0">
+        {advancedSearchOpen ? 'Hide filters' : 'Advanced search'}{advancedFilterCount ? ` · ${advancedFilterCount}` : ''}
+      </button>
     </div>
+    {advancedSearchOpen && <div id="purchase-advanced-search" className="grid gap-3 rounded-xl border border-line-soft bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Company</span>
+        <select value={companyFilter} onChange={event => setCompanyFilter(event.target.value as CompanyFilter)} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink">
+          <option value="all">All companies</option><option value="afs">AFS</option><option value="tnt">TNT</option><option value="zfs">ZFS</option>
+        </select>
+      </label>
+      <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Order date from</span><input type="date" value={orderDateFrom} onChange={event => setOrderDateFrom(event.target.value)} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink" /></label>
+      <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Order date to</span><input type="date" value={orderDateTo} onChange={event => setOrderDateTo(event.target.value)} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink" /></label>
+      <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Vendor / purchase source</span>
+        <select value={vendorFilter} onChange={event => setVendorFilter(event.target.value)} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink">
+          <option value="">All vendors</option>{vendorOptions.map(vendor => <option key={vendor} value={vendor}>{vendor}</option>)}
+        </select>
+      </label>
+      {advancedFilterCount > 0 && <div className="sm:col-span-2 lg:col-span-4"><button type="button" onClick={() => { setCompanyFilter('all'); setOrderDateFrom(''); setOrderDateTo(''); setVendorFilter('') }} className="text-xs font-medium text-ink-muted underline hover:text-ink">Clear advanced filters</button></div>}
+    </div>}
 
     {loadError ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">Could not load purchases: {loadError}</p>
       : loading ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">Loading purchases...</p>
@@ -492,12 +522,13 @@ export default function PurchaseHistory() {
                 const alreadyReported = reportedPurchaseIds.has(row.id)
                 const overdue = !!row.expected_delivery_date && row.expected_delivery_date < today
                 const canReceive = canMarkDelivered(row)
-                return <tr key={row.id} title={row.notes || undefined} onContextMenu={event => handlePurchaseContextMenu(event, row)} className="border-t border-line-soft">
+                const cancelled = !!row.cancelled_at
+                return <tr key={row.id} title={row.notes || undefined} onContextMenu={event => handlePurchaseContextMenu(event, row)} className={`border-t border-line-soft ${cancelled ? 'bg-gray-50 text-gray-400' : ''}`}>
                 <td className="whitespace-nowrap px-2 py-3 text-center">{row.company_id.toUpperCase()}</td>
                 <td className="px-2 py-3">{role === 'requester'
-                  ? <span className="block truncate font-semibold text-ink">{row.title || 'Purchase'}</span>
-                  : <Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block truncate font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>}
-                  {row.item_names.length > 0 && <div className="mt-1 truncate text-xs text-ink-muted" title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
+                  ? <span className={`block truncate font-semibold ${cancelled ? 'text-gray-400' : 'text-ink'}`}>{row.title || 'Purchase'}</span>
+                  : <Link href={`/purchases/${row.id}`} title={row.notes || undefined} className={`block truncate font-semibold hover:underline ${cancelled ? 'text-gray-400 hover:text-gray-500' : 'text-ink'}`}>{row.title || row.purchase_number}</Link>}
+                  {row.item_names.length > 0 && <div className={`mt-1 truncate text-xs ${cancelled ? 'text-gray-400' : 'text-ink-muted'}`} title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
                 </td>
                 <td className="break-words px-2 py-3">{row.vendor_name || '—'}</td>
                 <td className="whitespace-nowrap px-2 py-3">{row.order_date || '—'}</td><td className="whitespace-nowrap px-2 py-3">{row.expected_delivery_date || '—'}</td>
