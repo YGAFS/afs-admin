@@ -57,7 +57,12 @@ export default function AdminPage() {
   )
 }
 
-type ManagedPaymentMethod = { id: string; company_id: 'afs' | 'tnt' | 'zfs'; label: string; notes: string | null }
+type ManagedPaymentMethod = { id: string; company_id: 'afs' | 'tnt' | 'zfs'; label: string; notes: string | null; card_name: string; last4: string }
+
+function splitCardLabel(label: string) {
+  const match = label.match(/^(.*?)\s+[•●*xX]{2,}\s*(\d{4})$/)
+  return match ? { card_name: match[1].trim(), last4: match[2] } : { card_name: label.trim(), last4: '' }
+}
 
 function PaymentMethodsPanel() {
   const [rows, setRows] = useState<ManagedPaymentMethod[]>([])
@@ -75,7 +80,7 @@ function PaymentMethodsPanel() {
   async function load() {
     const { data, error: loadError } = await supabase.from('payment_methods').select('id,company_id,label,notes').order('company_id').order('label')
     if (loadError) setError(loadError.message)
-    else setRows((data as ManagedPaymentMethod[]) ?? [])
+    else setRows(((data as Array<Omit<ManagedPaymentMethod, 'card_name' | 'last4'>>) ?? []).map(row => ({ ...row, ...splitCardLabel(row.label) })))
   }
 
   async function addCard() {
@@ -100,8 +105,13 @@ function PaymentMethodsPanel() {
   }
 
   async function saveRow(row: ManagedPaymentMethod) {
+    if (!row.card_name.trim() || (row.last4 && !/^\d{4}$/.test(row.last4))) {
+      setError('Enter a card name and either no digits or exactly four digits.')
+      return
+    }
     setBusyId(row.id); setError(null); setMessage(null)
-    const { error: saveError } = await supabase.from('payment_methods').update({ company_id: row.company_id, label: row.label.trim(), notes: row.notes?.trim() || null }).eq('id', row.id)
+    const cardName = row.card_name.trim()
+    const { error: saveError } = await supabase.from('payment_methods').update({ company_id: row.company_id, label: row.last4 ? `${cardName} •••• ${row.last4}` : cardName, notes: row.notes?.trim() || null }).eq('id', row.id)
     setBusyId(null)
     if (saveError) { setError(saveError.message); return }
     setMessage('Card settings saved.')
@@ -135,9 +145,10 @@ function PaymentMethodsPanel() {
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {message && <p role="status" className="text-sm text-green-700">{message}</p>}
     <div className="space-y-2">
-      {rows.map(row => <div key={row.id} className="grid gap-2 rounded-lg border border-line-soft p-3 sm:grid-cols-[110px_minmax(150px,1fr)_minmax(130px,.8fr)_auto_auto]">
+      {rows.map(row => <div key={row.id} className="grid gap-2 rounded-lg border border-line-soft p-3 sm:grid-cols-[110px_minmax(150px,1fr)_minmax(100px,.55fr)_minmax(130px,.8fr)_auto_auto]">
         <select aria-label="Card company" value={row.company_id} onChange={event => patchRow(row.id, { company_id: event.target.value as ManagedPaymentMethod['company_id'] })} className={inputClass}><option value="afs">AFS</option><option value="tnt">TNT</option><option value="zfs">ZFS</option></select>
-        <input aria-label="Card label" value={row.label} onChange={event => patchRow(row.id, { label: event.target.value })} className={inputClass} />
+        <input aria-label="Card name" value={row.card_name} onChange={event => patchRow(row.id, { card_name: event.target.value })} className={inputClass} />
+        <input aria-label="Card last four digits" inputMode="numeric" maxLength={4} value={row.last4} onChange={event => patchRow(row.id, { last4: event.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="Last 4 digits" className={inputClass} />
         <input aria-label="Linked facility" value={row.notes ?? ''} onChange={event => patchRow(row.id, { notes: event.target.value })} placeholder="Facility link" className={inputClass} />
         <button type="button" onClick={() => saveRow(row)} disabled={busyId === row.id} className="rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Save</button>
         <button type="button" onClick={() => void deleteRow(row)} disabled={busyId === row.id} className="rounded-lg border border-line px-3 py-2 text-xs text-red-700 disabled:opacity-50">Remove</button>
