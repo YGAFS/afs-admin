@@ -35,6 +35,7 @@ type Purchase = {
   payment_method_id: string | null
   card_last4_snapshot: string | null
   cancelled_at: string | null
+  delivery_completed_at: string | null
 }
 
 type Line = {
@@ -130,7 +131,7 @@ export default function PurchaseDetailPage() {
     let active = true
     async function load() {
       const [{ data: order, error: orderError }, { data: categoryRows }, { data: locationRows }, { data: methodRows }] = await Promise.all([
-        supabase.from('purchases').select('id,purchase_number,title,notes,created_by_user_id,company_id,location_id,shipping_location_text,vendor_name,order_date,expected_delivery_date,order_number,description,category_id,subtotal,tax,shipping,total,currency,payment_method_id,card_last4_snapshot,cancelled_at').eq('id', id).maybeSingle(),
+        supabase.from('purchases').select('id,purchase_number,title,notes,created_by_user_id,company_id,location_id,shipping_location_text,vendor_name,order_date,expected_delivery_date,order_number,description,category_id,subtotal,tax,shipping,total,currency,payment_method_id,card_last4_snapshot,cancelled_at,delivery_completed_at').eq('id', id).maybeSingle(),
         supabase.from('purchase_categories').select('id,name,requires_identifier,is_active,sort_order').eq('is_active', true).order('sort_order'),
         supabase.from('utility_locations').select('id,company_id,name,region,city,address').order('sort_order'),
         supabase.from('payment_methods').select('id,company_id,label,notes').order('label'),
@@ -351,6 +352,7 @@ export default function PurchaseDetailPage() {
     </header>
 
     {purchase.cancelled_at && <p role="status" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">Purchase and payment cancellation recorded · {new Date(purchase.cancelled_at).toLocaleString()}</p>}
+    {purchase.delivery_completed_at && <p role="status" className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm font-semibold text-green-800">Delivery completed · {new Date(purchase.delivery_completed_at).toLocaleString()}</p>}
     {savedMessage && <p role="status" className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">{savedMessage}</p>}
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
     {emailMessage && <p role="status" className="rounded-lg border border-line-soft bg-white px-4 py-3 text-sm text-ink-muted">{emailMessage}</p>}

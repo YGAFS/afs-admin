@@ -1,11 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import { Overview, Panel, RequestTable } from './PurchaseViews'
+import { Panel, RequestTable } from './PurchaseViews'
+import LiveOverview from './LiveOverview'
 import { FacilityAccess } from './WorkspaceForms'
 import PurchaseHistory from '@/components/PurchaseHistory'
 import styles from './workspace.module.css'
-import { facilities, exampleManager, orders, requests } from '@/app/workspace-preview/samples'
+import { facilities, exampleManager, requests } from '@/app/workspace-preview/samples'
 
 export type AdminWorkspaceSection = 'overview' | 'requests' | 'record' | 'history' | 'administration' | 'guide'
 
@@ -26,7 +27,7 @@ export default function AdminWorkspace({ section, direct, settings }: {
   return (
     <div className="p-6 space-y-6 max-w-6xl">
       <header className="border-b border-line-soft pb-5">
-        {section !== 'history' && <p className="text-xs font-semibold text-ink-muted">AFS / TNT / ZFS</p>}
+        {section !== 'history' && section !== 'overview' && <p className="text-xs font-semibold text-ink-muted">AFS / TNT / ZFS</p>}
         <h1 className="text-2xl font-bold tracking-tight text-ink mt-1">{sectionTitles[section]}</h1>
       </header>
       <AdminWorkspaceContent section={section} direct={direct} settings={settings} />
@@ -40,7 +41,7 @@ function AdminWorkspaceContent({ section, direct, settings }: {
   settings: React.ReactNode
 }) {
   if (section === 'overview') {
-    return <Overview orders={orders} requests={requests}
+    return <LiveOverview
       requestLink={<Link href="/admin?section=requests">View requests →</Link>} />
   }
 

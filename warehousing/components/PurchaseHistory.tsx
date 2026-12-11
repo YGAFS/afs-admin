@@ -27,6 +27,18 @@ type PurchaseRow = {
   total: number | null
   currency: string
   purchase_request_id: string | null
+  requester_email: string | null
+  delivery_completed_at: string | null
+  delivery_completed_by_user_id: string | null
+  shipping_location_text?: string | null
+  description?: string | null
+  subtotal?: number | null
+  tax?: number | null
+  shipping?: number | null
+  status?: string
+  category_id?: string | null
+  location_id?: string | null
+  payment_method_id?: string | null
   item_names: string[]
   search_text: string
 }
@@ -59,6 +71,10 @@ function addSearchValue(values: string[], value: unknown) {
   }
 }
 
+function localDateString(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
 export default function PurchaseHistory() {
   const { user, role } = useAuth()
   const [rows, setRows] = useState<PurchaseRow[]>([])
@@ -73,6 +89,7 @@ export default function PurchaseHistory() {
   const [reportedPurchaseIds, setReportedPurchaseIds] = useState<Set<string>>(new Set())
   const [sendingPurchaseId, setSendingPurchaseId] = useState<string | null>(null)
   const [cancellingPurchaseId, setCancellingPurchaseId] = useState<string | null>(null)
+  const [completingDeliveryId, setCompletingDeliveryId] = useState<string | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<PurchaseContextMenu | null>(null)
   const canCancelPurchases = role === 'admin' || role === 'purchasing' || role === 'bookkeeping'
@@ -228,6 +245,41 @@ export default function PurchaseHistory() {
     }
   }
 
+  function canMarkDelivered(row: PurchaseRow) {
+    if (!user?.id || !role) return false
+    if (role === 'admin' || row.created_by_user_id === user.id) return true
+    return role === 'requester' && !!user.email && row.requester_email?.toLowerCase() === user.email.toLowerCase()
+  }
+
+  async function markDelivered(row: PurchaseRow) {
+    if (!user?.id || !canMarkDelivered(row) || row.cancelled_at || row.delivery_completed_at) return
+    if (!window.confirm(`Mark “${row.title || row.purchase_number}” as delivered?`)) return
+    setCompletingDeliveryId(row.id)
+    setActionMessage(null)
+    const completedAt = new Date().toISOString()
+    try {
+      const { error } = await supabase.from('purchases').update({
+        delivery_completed_at: completedAt,
+        delivery_completed_by_user_id: user.id,
+      }).eq('id', row.id)
+      if (error) {
+        setActionMessage(`Could not mark delivery as complete: ${error.message}`)
+      } else {
+        setRows(current => current.map(item => item.id === row.id ? { ...item, delivery_completed_at: completedAt, delivery_completed_by_user_id: user.id } : item))
+        if (row.purchase_request_id) {
+          const { error: requestError } = await supabase.from('purchase_requests').update({ actual_delivery_date: localDateString(new Date()) }).eq('id', row.purchase_request_id)
+          setActionMessage(requestError ? 'Delivered status saved; the linked request delivery date could not be updated.' : 'Delivery marked complete.')
+        } else {
+          setActionMessage('Delivery marked complete.')
+        }
+      }
+    } catch (caught) {
+      setActionMessage(caught instanceof Error ? caught.message : 'Could not mark delivery as complete.')
+    } finally {
+      setCompletingDeliveryId(null)
+    }
+  }
+
   function handlePurchaseContextMenu(event: MouseEvent<HTMLTableRowElement>, row: PurchaseRow) {
     if (!user?.id || row.created_by_user_id !== user.id) return
     event.preventDefault()
@@ -259,10 +311,51 @@ export default function PurchaseHistory() {
     async function load() {
       setLoading(true)
       setLoadError(null)
-      const { data: purchases, error: purchaseError } = await supabase
-        .from('purchases')
-        .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,created_by_user_id,created_by_email,card_last4_snapshot,cancelled_at,cancelled_by_user_id,total,currency,purchase_request_id,shipping_location_text,description,subtotal,tax,shipping,status,category_id,location_id,payment_method_id')
-        .order('created_at', { ascending: false })
+      if (!role || role === 'none') {
+        setRows([])
+        setLoading(false)
+        return
+      }
+
+      let ownRequestIds: string[] = []
+      if (role === 'requester') {
+        if (!user?.email) {
+          setRows([])
+          setLoading(false)
+          return
+        }
+        const { data: ownRequests, error: ownRequestsError } = await supabase.from('purchase_requests').select('id').eq('requested_by_email', user.email)
+        if (!active) return
+        if (ownRequestsError) {
+          setLoadError(ownRequestsError.message)
+          setRows([])
+          setLoading(false)
+          return
+        }
+        ownRequestIds = (ownRequests ?? []).map(request => request.id)
+        if (!ownRequestIds.length) {
+          setRows([])
+          setLoading(false)
+          return
+        }
+      }
+
+      let purchases: PurchaseRow[] | null = null
+      let purchaseError: { message: string } | null = null
+      if (role === 'requester') {
+        const result = await supabase.from('purchases')
+          .select('id,purchase_number,title,company_id,vendor_name,order_date,expected_delivery_date,created_at,created_by_user_id,purchase_request_id,shipping_location_text,cancelled_at,delivery_completed_at,delivery_completed_by_user_id')
+          .in('purchase_request_id', ownRequestIds)
+          .order('created_at', { ascending: false })
+        purchases = result.data as unknown as PurchaseRow[] | null
+        purchaseError = result.error
+      } else {
+        const result = await supabase.from('purchases')
+          .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,created_by_user_id,created_by_email,card_last4_snapshot,cancelled_at,cancelled_by_user_id,delivery_completed_at,delivery_completed_by_user_id,total,currency,purchase_request_id,shipping_location_text,description,subtotal,tax,shipping,status,category_id,location_id,payment_method_id')
+          .order('created_at', { ascending: false })
+        purchases = result.data as unknown as PurchaseRow[] | null
+        purchaseError = result.error
+      }
 
       if (!active) return
       if (purchaseError) {
@@ -274,19 +367,31 @@ export default function PurchaseHistory() {
 
       const purchaseRows = purchases ?? []
       const ids = purchaseRows.map(row => row.id)
-      const [linesResult, attachmentsResult, emailAttemptsResult, methodsResult, categoriesResult, locationsResult, itemsResult] = await Promise.all([
-        ids.length ? supabase.from('purchase_lines').select('purchase_id,raw_vendor_product_name,vendor_sku,product_url,quantity,unit_price,line_subtotal,item_id').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
-        ids.length ? supabase.from('purchase_attachments').select('purchase_id,file_name,attachment_type').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
-        ids.length ? supabase.from('purchase_email_attempts').select('purchase_id,status,accepted_at').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
-        supabase.from('payment_methods').select('id,label,notes'),
-        supabase.from('purchase_categories').select('id,name'),
-        supabase.from('utility_locations').select('id,name,region,city,address'),
-        supabase.from('items').select('id,name,description'),
+      const requestIds = [...new Set(purchaseRows.map(row => row.purchase_request_id).filter((id): id is string => !!id))]
+      let linesData: Array<{ purchase_id: string; raw_vendor_product_name: string; vendor_sku?: string | null; product_url?: string | null; quantity?: number | null; unit_price?: number | null; line_subtotal?: number | null; item_id?: string | null }> = []
+      let linesError: { message: string } | null = null
+      if (ids.length && role === 'requester') {
+        const result = await supabase.from('purchase_lines').select('purchase_id,raw_vendor_product_name').in('purchase_id', ids)
+        linesData = result.data as unknown as typeof linesData ?? []
+        linesError = result.error
+      } else if (ids.length) {
+        const result = await supabase.from('purchase_lines').select('purchase_id,raw_vendor_product_name,vendor_sku,product_url,quantity,unit_price,line_subtotal,item_id').in('purchase_id', ids)
+        linesData = result.data as unknown as typeof linesData ?? []
+        linesError = result.error
+      }
+      const [attachmentsResult, emailAttemptsResult, requestOwnersResult, methodsResult, categoriesResult, locationsResult, itemsResult] = await Promise.all([
+        ids.length && role !== 'requester' ? supabase.from('purchase_attachments').select('purchase_id,file_name,attachment_type').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
+        ids.length && role !== 'requester' ? supabase.from('purchase_email_attempts').select('purchase_id,status,accepted_at').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
+        requestIds.length ? supabase.from('purchase_requests').select('id,requested_by_email').in('id', requestIds) : Promise.resolve({ data: [], error: null }),
+        role !== 'requester' ? supabase.from('payment_methods').select('id,label,notes') : Promise.resolve({ data: [], error: null }),
+        role !== 'requester' ? supabase.from('purchase_categories').select('id,name') : Promise.resolve({ data: [], error: null }),
+        role !== 'requester' ? supabase.from('utility_locations').select('id,name,region,city,address') : Promise.resolve({ data: [], error: null }),
+        role !== 'requester' ? supabase.from('items').select('id,name,description') : Promise.resolve({ data: [], error: null }),
       ])
 
       if (!active) return
       setReportedPurchaseIds(new Set((emailAttemptsResult.data ?? []).filter(attempt => attempt.status === 'accepted_by_graph' && attempt.accepted_at).map(attempt => attempt.purchase_id)))
-      const relatedDataError = linesResult.error || attachmentsResult.error
+      const relatedDataError = linesError || attachmentsResult.error || requestOwnersResult.error
       if (relatedDataError) {
         setLoadError(relatedDataError.message)
         setRows([])
@@ -296,8 +401,9 @@ export default function PurchaseHistory() {
 
       const namesByPurchase = new Map<string, string[]>()
       const searchByPurchase = new Map<string, string[]>()
+      const requesterEmailByRequest = new Map((requestOwnersResult.data ?? []).map(request => [request.id, request.requested_by_email]))
       const itemNamesById = new Map((itemsResult.data ?? []).map(item => [item.id, [item.name, item.description].filter(Boolean).join(' ')]))
-      for (const line of linesResult.data ?? []) {
+      for (const line of linesData) {
         const name = line.raw_vendor_product_name?.trim()
         if (name) {
           const names = namesByPurchase.get(line.purchase_id) ?? []
@@ -326,13 +432,13 @@ export default function PurchaseHistory() {
         for (const value of [row.id, row.purchase_number, row.title, row.notes, row.company_id, row.vendor_name, row.order_date, row.expected_delivery_date, row.order_number, row.created_at, row.created_by_email, row.card_last4_snapshot, row.total, row.currency, row.purchase_request_id, row.shipping_location_text, row.description, row.subtotal, row.tax, row.shipping, row.status, row.category_id, row.location_id, row.payment_method_id]) addSearchValue(values, value)
         for (const id of [row.category_id, row.location_id, row.payment_method_id]) if (id) addSearchValue(values, labelsById.get(id))
         values.push(...(searchByPurchase.get(row.id) ?? []), ...(attachmentsByPurchase.get(row.id) ?? []))
-        return { ...row, item_names: namesByPurchase.get(row.id) ?? [], search_text: values.join(' ').toLocaleLowerCase() }
+        return { ...row, requester_email: row.purchase_request_id ? requesterEmailByRequest.get(row.purchase_request_id) ?? null : null, item_names: namesByPurchase.get(row.id) ?? [], search_text: values.join(' ').toLocaleLowerCase() }
       }) as PurchaseRow[])
       setLoading(false)
     }
     void load()
     return () => { active = false }
-  }, [])
+  }, [role, user?.email])
 
   const visibleRows = useMemo(() => {
     const terms = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
@@ -350,6 +456,7 @@ export default function PurchaseHistory() {
       return purchaseDateCompare || b.created_at.localeCompare(a.created_at)
     })
   }, [companyFilter, rows, search, sort])
+  const today = localDateString(new Date())
 
   return <div className="space-y-3">
     <div className="flex gap-2 border-b border-line-soft" role="tablist" aria-label="Filter purchases by company">
@@ -372,27 +479,38 @@ export default function PurchaseHistory() {
       : loading ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">Loading purchases...</p>
         : !rows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No recorded purchases yet.</p>
           : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
-            : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[1100px] table-fixed text-left text-sm">
-              <colgroup><col className="w-[7%]" /><col className="w-[20%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col className="w-[15%]" /><col className="w-[6%]" /><col className="w-[12%]" /><col className="w-[8%]" /></colgroup>
-              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total', 'Status / Report'].map(label => <th key={label} className={`px-2 py-3 ${label === 'Company' || label === 'Status / Report' ? 'text-center' : ''} ${label === 'Total' ? 'text-right' : ''}`}>{label}</th>)}</tr></thead>
+          : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className={`w-full table-fixed text-left text-sm ${role === 'requester' ? 'min-w-[900px]' : 'min-w-[1100px]'}`}>
+              {role === 'requester'
+                ? <colgroup><col className="w-[8%]" /><col className="w-[34%]" /><col className="w-[15%]" /><col className="w-[13%]" /><col className="w-[16%]" /><col className="w-[14%]" /></colgroup>
+                : <colgroup><col className="w-[7%]" /><col className="w-[20%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col className="w-[15%]" /><col className="w-[6%]" /><col className="w-[12%]" /><col className="w-[8%]" /></colgroup>}
+              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>
+                {['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', ...(role === 'requester' ? [] : ['Requester', 'Card last 4', 'Total']), role === 'requester' ? 'Delivery status' : 'Status / Report'].map(label => <th key={label} className={`px-2 py-3 ${label === 'Company' || label === 'Status / Report' || label === 'Delivery status' ? 'text-center' : ''} ${label === 'Total' ? 'text-right' : ''}`}>{label}</th>)}
+              </tr></thead>
               <tbody>{visibleRows.map(row => {
                 const isCreator = !!user?.id && row.created_by_user_id === user.id
                 const mark = notificationMarks[row.id]
                 const alreadyReported = reportedPurchaseIds.has(row.id)
+                const overdue = !!row.expected_delivery_date && row.expected_delivery_date < today
+                const canReceive = canMarkDelivered(row)
                 return <tr key={row.id} title={row.notes || undefined} onContextMenu={event => handlePurchaseContextMenu(event, row)} className="border-t border-line-soft">
                 <td className="whitespace-nowrap px-2 py-3 text-center">{row.company_id.toUpperCase()}</td>
-                <td className="px-2 py-3"><Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block truncate font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>
+                <td className="px-2 py-3">{role === 'requester'
+                  ? <span className="block truncate font-semibold text-ink">{row.title || 'Purchase'}</span>
+                  : <Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block truncate font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>}
                   {row.item_names.length > 0 && <div className="mt-1 truncate text-xs text-ink-muted" title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
                 </td>
                 <td className="break-words px-2 py-3">{row.vendor_name || '—'}</td>
                 <td className="whitespace-nowrap px-2 py-3">{row.order_date || '—'}</td><td className="whitespace-nowrap px-2 py-3">{row.expected_delivery_date || '—'}</td>
-                <td className="px-2 py-3"><span className="block truncate" title={row.created_by_email}>{row.created_by_email || '—'}</span></td><td className="whitespace-nowrap px-2 py-3">{row.card_last4_snapshot || '—'}</td>
-                <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td>
+                {role !== 'requester' && <><td className="px-2 py-3"><span className="block truncate" title={row.created_by_email}>{row.created_by_email || '—'}</span></td><td className="whitespace-nowrap px-2 py-3">{row.card_last4_snapshot || '—'}</td>
+                <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td></>}
                 <td className="px-2 py-3 text-center"><div className="flex flex-col items-center gap-1">
                   {row.cancelled_at && <span title={`Cancellation recorded ${new Date(row.cancelled_at).toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700">Cancelled</span>}
-                  {canCancelPurchases && !row.cancelled_at && <button type="button" onClick={() => void cancelPurchase(row)} disabled={cancellingPurchaseId === row.id} title="Record purchase and payment cancellation" aria-label={`Mark ${row.title || row.purchase_number} as cancelled`} className="whitespace-nowrap rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-wait disabled:opacity-50">{cancellingPurchaseId === row.id ? 'Saving…' : 'Cancel'}</button>}
-                  {alreadyReported || (isCreator && mark) ? <span title={alreadyReported ? 'Bookkeeper report email is recorded in the shared purchase history.' : mark?.manually ? 'Marked sent manually' : `Sent ${new Date(mark?.sentAt ?? '').toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Reported</span>
-                    : isCreator && !row.cancelled_at && <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>}
+                  {!row.cancelled_at && row.delivery_completed_at && <span title={`Delivery completed ${new Date(row.delivery_completed_at).toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Delivered</span>}
+                  {!row.cancelled_at && !row.delivery_completed_at && row.expected_delivery_date && <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${overdue ? 'bg-red-50 text-red-700' : 'bg-blue-50 text-blue-700'}`}>{overdue ? 'Overdue' : 'In transit'}</span>}
+                  {canCancelPurchases && !row.cancelled_at && !row.delivery_completed_at && <button type="button" onClick={() => void cancelPurchase(row)} disabled={cancellingPurchaseId === row.id} title="Record purchase and payment cancellation" aria-label={`Mark ${row.title || row.purchase_number} as cancelled`} className="whitespace-nowrap rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-wait disabled:opacity-50">{cancellingPurchaseId === row.id ? 'Saving…' : 'Cancel'}</button>}
+                  {canReceive && !row.cancelled_at && !row.delivery_completed_at && <button type="button" onClick={() => void markDelivered(row)} disabled={completingDeliveryId === row.id} title="Mark delivery complete" aria-label={`Mark ${row.title || row.purchase_number} as delivered`} className="whitespace-nowrap rounded-md border border-emerald-200 px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-50">{completingDeliveryId === row.id ? 'Saving…' : 'Mark delivered'}</button>}
+                  {role !== 'requester' && (alreadyReported || (isCreator && mark)) ? <span title={alreadyReported ? 'Bookkeeper report email is recorded in the shared purchase history.' : mark?.manually ? 'Marked sent manually' : `Sent ${new Date(mark?.sentAt ?? '').toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Reported</span>
+                    : role !== 'requester' && isCreator && !row.cancelled_at && <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>}
                 </div></td>
               </tr>
               })}</tbody>

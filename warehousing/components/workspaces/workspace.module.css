@@ -26,6 +26,18 @@
 .alerts { @apply space-y-3 px-6 py-4; }
 .alerts strong { @apply text-sm font-medium; }
 .alerts span { @apply block text-sm text-ink-muted; }
+.deliveryList { @apply divide-y divide-line-soft; }
+.deliveryList > li { @apply px-6 py-4; }
+.deliveryHead { @apply flex items-start justify-between gap-3; }
+.deliveryHead strong { @apply block text-sm font-semibold text-ink; }
+.deliveryHead small { @apply mt-1 block text-xs text-ink-muted; }
+.deliveryTransit { @apply shrink-0 whitespace-nowrap text-xs font-semibold text-signal-pos; }
+.deliveryOverdue { @apply shrink-0 whitespace-nowrap text-xs font-semibold text-signal-neg; }
+.timeline { @apply relative mt-4 h-1.5 overflow-visible rounded-full bg-pill; }
+.timelineFill { @apply absolute inset-y-0 left-0 rounded-full bg-signal-pos; }
+.timelineLate { @apply bg-signal-neg; }
+.timelineToday { @apply absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-ink shadow; }
+.timelineLabels { @apply mt-2 flex justify-between gap-2 text-[10px] text-ink-faint; }
 .tableScroll { @apply overflow-x-auto; }
 .tableScroll table { @apply w-full border-collapse text-left text-sm; }
 .tableScroll th { @apply whitespace-nowrap bg-pill/50 px-4 py-2 text-xs font-semibold text-ink-muted; }
