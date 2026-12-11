@@ -33,6 +33,7 @@ type SortKey = 'item-asc' | 'created-desc' | 'created-asc' | 'order-desc' | 'ord
 type CompanyFilter = 'all' | 'afs' | 'tnt' | 'zfs'
 type NotificationMark = { sentAt: string; manually: boolean }
 type PurchaseContextMenu = { purchaseId: string; x: number; y: number }
+type PendingBookkeeperAttempt = { purchaseId: string; recipient: string; subject: string; body: string; idempotencyKey: string; attemptedAt: string }
 
 const SORT_OPTIONS: Array<{ value: SortKey; label: string }> = [
   { value: 'item-asc', label: 'Item name (A–Z)' },
@@ -67,6 +68,7 @@ export default function PurchaseHistory() {
   const [preferenceLoaded, setPreferenceLoaded] = useState(false)
   const [bookkeepingEmail, setBookkeepingEmail] = useState('')
   const [notificationMarks, setNotificationMarks] = useState<Record<string, NotificationMark>>({})
+  const [reportedPurchaseIds, setReportedPurchaseIds] = useState<Set<string>>(new Set())
   const [sendingPurchaseId, setSendingPurchaseId] = useState<string | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<PurchaseContextMenu | null>(null)
@@ -90,6 +92,27 @@ export default function PurchaseHistory() {
     localStorage.setItem(notificationStorageKey, JSON.stringify(next))
   }
 
+  async function recordBookkeeperAttempt(attempt: PendingBookkeeperAttempt, createdBy: string) {
+    const { error } = await supabase.from('purchase_email_attempts').insert({
+      purchase_id: attempt.purchaseId,
+      idempotency_key: attempt.idempotencyKey,
+      recipient: attempt.recipient,
+      subject: attempt.subject,
+      body: attempt.body,
+      attempted_at: attempt.attemptedAt,
+      accepted_at: attempt.attemptedAt,
+      status: 'accepted_by_graph',
+      created_by: createdBy,
+    })
+    if (error) {
+      setActionMessage(`Report email was sent, but its status could not be saved: ${error.message}`)
+      return false
+    }
+    await supabase.from('purchases').update({ status: 'accepted_by_graph', accepted_by_graph_at: attempt.attemptedAt }).eq('id', attempt.purchaseId)
+    setReportedPurchaseIds(current => new Set(current).add(attempt.purchaseId))
+    return true
+  }
+
   useEffect(() => {
     supabase.from('warehousing_settings').select('value').eq('key', 'bookkeeping_email').maybeSingle()
       .then(({ data }) => setBookkeepingEmail(data?.value?.trim() ?? ''))
@@ -107,16 +130,22 @@ export default function PurchaseHistory() {
 
   useEffect(() => {
     if (!user?.id) return
-    const pendingKey = 'warehousing:pending-bookkeeper-purchase'
-    const pendingPurchaseId = sessionStorage.getItem(pendingKey)
-    if (!pendingPurchaseId) return
+    const pendingKey = 'warehousing:pending-bookkeeper-attempt'
+    const pendingJson = sessionStorage.getItem(pendingKey)
+    if (!pendingJson) return
+    let pendingAttempt: PendingBookkeeperAttempt
+    try { pendingAttempt = JSON.parse(pendingJson) as PendingBookkeeperAttempt } catch {
+      sessionStorage.removeItem(pendingKey)
+      return
+    }
     let active = true
-    void sendPendingMailAfterRedirect().then(result => {
+    void sendPendingMailAfterRedirect().then(async result => {
       if (!active) return
       sessionStorage.removeItem(pendingKey)
       if (result.sent) {
-        saveNotificationMark(pendingPurchaseId, false)
-        setActionMessage('Purchase notice sent to Bookkeeping.')
+        await recordBookkeeperAttempt(pendingAttempt, user.id)
+        saveNotificationMark(pendingAttempt.purchaseId, false)
+        setActionMessage('Purchase report sent to Bookkeeping.')
       } else if (result.error) {
         setActionMessage(`Email was not sent: ${result.error}`)
       }
@@ -132,7 +161,6 @@ export default function PurchaseHistory() {
     }
     setActionMessage(null)
     setSendingPurchaseId(row.id)
-    sessionStorage.setItem('warehousing:pending-bookkeeper-purchase', row.id)
     try {
       const subject = `[Purchase Notification] ${row.title || row.vendor_name || row.purchase_number}`
       const body = [
@@ -148,12 +176,22 @@ export default function PurchaseHistory() {
         '',
         `Open purchase: ${window.location.origin}/purchases/${row.id}`,
       ].join('\n')
+      const attempt: PendingBookkeeperAttempt = {
+        purchaseId: row.id,
+        recipient: bookkeepingEmail,
+        subject,
+        body,
+        idempotencyKey: `purchase-history:${crypto.randomUUID()}`,
+        attemptedAt: new Date().toISOString(),
+      }
+      sessionStorage.setItem('warehousing:pending-bookkeeper-attempt', JSON.stringify(attempt))
       await sendGraphMail({ to: bookkeepingEmail, subject, body })
-      sessionStorage.removeItem('warehousing:pending-bookkeeper-purchase')
+      sessionStorage.removeItem('warehousing:pending-bookkeeper-attempt')
+      await recordBookkeeperAttempt(attempt, user.id)
       saveNotificationMark(row.id, false)
-      setActionMessage('Purchase notice sent to Bookkeeping.')
+      setActionMessage('Purchase report sent to Bookkeeping.')
     } catch (caught) {
-      sessionStorage.removeItem('warehousing:pending-bookkeeper-purchase')
+      sessionStorage.removeItem('warehousing:pending-bookkeeper-attempt')
       setActionMessage(caught instanceof Error ? caught.message : 'Could not send the purchase notification.')
     } finally {
       setSendingPurchaseId(null)
@@ -206,9 +244,10 @@ export default function PurchaseHistory() {
 
       const purchaseRows = purchases ?? []
       const ids = purchaseRows.map(row => row.id)
-      const [linesResult, attachmentsResult, methodsResult, categoriesResult, locationsResult, itemsResult] = await Promise.all([
+      const [linesResult, attachmentsResult, emailAttemptsResult, methodsResult, categoriesResult, locationsResult, itemsResult] = await Promise.all([
         ids.length ? supabase.from('purchase_lines').select('purchase_id,raw_vendor_product_name,vendor_sku,product_url,quantity,unit_price,line_subtotal,item_id').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
         ids.length ? supabase.from('purchase_attachments').select('purchase_id,file_name,attachment_type').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
+        ids.length ? supabase.from('purchase_email_attempts').select('purchase_id,status,accepted_at').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
         supabase.from('payment_methods').select('id,label,notes'),
         supabase.from('purchase_categories').select('id,name'),
         supabase.from('utility_locations').select('id,name,region,city,address'),
@@ -216,6 +255,7 @@ export default function PurchaseHistory() {
       ])
 
       if (!active) return
+      setReportedPurchaseIds(new Set((emailAttemptsResult.data ?? []).filter(attempt => attempt.status === 'accepted_by_graph' && attempt.accepted_at).map(attempt => attempt.purchase_id)))
       const relatedDataError = linesResult.error || attachmentsResult.error
       if (relatedDataError) {
         setLoadError(relatedDataError.message)
@@ -308,6 +348,7 @@ export default function PurchaseHistory() {
               <tbody>{visibleRows.map(row => {
                 const isCreator = !!user?.id && row.created_by_user_id === user.id
                 const mark = notificationMarks[row.id]
+                const alreadyReported = reportedPurchaseIds.has(row.id)
                 return <tr key={row.id} title={row.notes || undefined} onContextMenu={event => handlePurchaseContextMenu(event, row)} className="border-t border-line-soft">
                 <td className="whitespace-nowrap px-2 py-3 text-center">{row.company_id.toUpperCase()}</td>
                 <td className="px-2 py-3"><Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block truncate font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>
@@ -317,10 +358,8 @@ export default function PurchaseHistory() {
                 <td className="whitespace-nowrap px-2 py-3">{row.order_date || '—'}</td><td className="whitespace-nowrap px-2 py-3">{row.expected_delivery_date || '—'}</td>
                 <td className="px-2 py-3"><span className="block truncate" title={row.created_by_email}>{row.created_by_email || '—'}</span></td><td className="whitespace-nowrap px-2 py-3">{row.card_last4_snapshot || '—'}</td>
                 <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td>
-                <td className="px-2 py-3 text-center">{isCreator && <div className="flex flex-col items-center gap-1">
-                  <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>
-                  {mark && <span title={mark.manually ? 'Marked sent manually' : `Sent ${new Date(mark.sentAt).toLocaleString()}`} className="whitespace-nowrap text-xs font-medium text-emerald-700">Sent{mark.manually ? ' ✓' : ''}</span>}
-                </div>}</td>
+                <td className="px-2 py-3 text-center">{alreadyReported || (isCreator && mark) ? <span title={alreadyReported ? 'Bookkeeper report email is recorded in the shared purchase history.' : mark?.manually ? 'Marked sent manually' : `Sent ${new Date(mark?.sentAt ?? '').toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Reported</span>
+                  : isCreator && <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>}</td>
               </tr>
               })}</tbody>
             </table></div>}
@@ -328,7 +367,8 @@ export default function PurchaseHistory() {
     {contextMenu && <>
       <button type="button" aria-label="Close purchase actions" onClick={() => setContextMenu(null)} className="fixed inset-0 z-40 cursor-default" />
       <div role="menu" aria-label="Purchase actions" style={{ left: contextMenu.x, top: contextMenu.y }} className="fixed z-50 min-w-56 rounded-lg border border-line bg-white p-1 shadow-lg">
-        {notificationMarks[contextMenu.purchaseId] ? <button type="button" role="menuitem" onClick={() => { clearNotificationMark(contextMenu.purchaseId); setContextMenu(null); setActionMessage('Sent status cleared.') }} className="block w-full rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-pill">Clear sent status</button>
+        {reportedPurchaseIds.has(contextMenu.purchaseId) ? <span role="menuitem" aria-disabled="true" className="block px-3 py-2 text-sm text-ink-muted">Already reported to Bookkeeping</span>
+          : notificationMarks[contextMenu.purchaseId] ? <button type="button" role="menuitem" onClick={() => { clearNotificationMark(contextMenu.purchaseId); setContextMenu(null); setActionMessage('Sent status cleared.') }} className="block w-full rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-pill">Clear sent status</button>
           : <button type="button" role="menuitem" onClick={() => { saveNotificationMark(contextMenu.purchaseId, true); setContextMenu(null); setActionMessage('Marked as sent manually.') }} className="block w-full rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-pill">Mark as sent manually</button>}
       </div>
     </>}
