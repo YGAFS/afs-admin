@@ -303,8 +303,8 @@ export default function PurchaseHistory() {
         : !rows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No recorded purchases yet.</p>
           : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
             : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[1100px] table-fixed text-left text-sm">
-              <colgroup><col className="w-[7%]" /><col className="w-[20%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col className="w-[15%]" /><col className="w-[6%]" /><col className="w-[20%]" /></colgroup>
-              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total'].map(label => <th key={label} className={`px-2 py-3 ${label === 'Company' ? 'text-center' : ''}`}>{label}</th>)}</tr></thead>
+              <colgroup><col className="w-[7%]" /><col className="w-[20%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col className="w-[15%]" /><col className="w-[6%]" /><col className="w-[12%]" /><col className="w-[8%]" /></colgroup>
+              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total', 'Report'].map(label => <th key={label} className={`px-2 py-3 ${label === 'Company' || label === 'Report' ? 'text-center' : ''} ${label === 'Total' ? 'text-right' : ''}`}>{label}</th>)}</tr></thead>
               <tbody>{visibleRows.map(row => {
                 const isCreator = !!user?.id && row.created_by_user_id === user.id
                 const mark = notificationMarks[row.id]
@@ -316,13 +316,11 @@ export default function PurchaseHistory() {
                 <td className="break-words px-2 py-3">{row.vendor_name || '—'}</td>
                 <td className="whitespace-nowrap px-2 py-3">{row.order_date || '—'}</td><td className="whitespace-nowrap px-2 py-3">{row.expected_delivery_date || '—'}</td>
                 <td className="px-2 py-3"><span className="block truncate" title={row.created_by_email}>{row.created_by_email || '—'}</span></td><td className="whitespace-nowrap px-2 py-3">{row.card_last4_snapshot || '—'}</td>
-                <td className="px-2 py-3 tabular-nums"><div className="flex flex-wrap items-center gap-2">
-                  <span className="whitespace-nowrap">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</span>
-                  {isCreator && <>
-                    <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>
-                    {mark && <span title={mark.manually ? 'Marked sent manually' : `Sent ${new Date(mark.sentAt).toLocaleString()}`} className="whitespace-nowrap text-xs font-medium text-emerald-700">Sent{mark.manually ? ' ✓' : ''}</span>}
-                  </>}
-                </div></td>
+                <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td>
+                <td className="px-2 py-3 text-center">{isCreator && <div className="flex flex-col items-center gap-1">
+                  <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>
+                  {mark && <span title={mark.manually ? 'Marked sent manually' : `Sent ${new Date(mark.sentAt).toLocaleString()}`} className="whitespace-nowrap text-xs font-medium text-emerald-700">Sent{mark.manually ? ' ✓' : ''}</span>}
+                </div>}</td>
               </tr>
               })}</tbody>
             </table></div>}
