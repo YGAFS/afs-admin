@@ -284,10 +284,44 @@ export default function PurchaseHistory() {
     }
   }
 
+  async function setDeliveryCompletionDate(row: PurchaseRow, date: string) {
+    if (!user?.id || !canMarkDelivered(row) || row.cancelled_at) return
+    if (!date) {
+      setActionMessage('Choose a delivery completion date.')
+      return
+    }
+    const [year, month, day] = date.split('-').map(Number)
+    const completedAt = new Date(year, month - 1, day, 12).toISOString()
+    setCompletingDeliveryId(row.id)
+    setActionMessage(null)
+    try {
+      const { error } = await supabase.from('purchases').update({
+        delivery_completed_at: completedAt,
+        delivery_completed_by_user_id: user.id,
+      }).eq('id', row.id)
+      if (error) {
+        setActionMessage(`Could not save delivery completion date: ${error.message}`)
+        return
+      }
+      setRows(current => current.map(item => item.id === row.id ? { ...item, delivery_completed_at: completedAt, delivery_completed_by_user_id: user.id } : item))
+      if (row.purchase_request_id) {
+        const { error: requestError } = await supabase.from('purchase_requests').update({ actual_delivery_date: date }).eq('id', row.purchase_request_id)
+        setActionMessage(requestError ? 'Delivery date saved; the linked request date could not be updated.' : `Delivery completion date saved: ${date}.`)
+      } else {
+        setActionMessage(`Delivery completion date saved: ${date}.`)
+      }
+      setContextMenu(null)
+    } catch (caught) {
+      setActionMessage(caught instanceof Error ? caught.message : 'Could not save delivery completion date.')
+    } finally {
+      setCompletingDeliveryId(null)
+    }
+  }
+
   function handlePurchaseContextMenu(event: MouseEvent<HTMLTableRowElement>, row: PurchaseRow) {
-    if (!user?.id || row.created_by_user_id !== user.id) return
+    if (!user?.id || (row.created_by_user_id !== user.id && !canMarkDelivered(row))) return
     event.preventDefault()
-    setContextMenu({ purchaseId: row.id, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 240)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 100)) })
+    setContextMenu({ purchaseId: row.id, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 280)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 210)) })
   }
 
   useEffect(() => {
@@ -509,10 +543,10 @@ export default function PurchaseHistory() {
       : loading ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">Loading purchases...</p>
         : !rows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No recorded purchases yet.</p>
           : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
-          : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className={`w-full table-fixed text-left text-sm ${role === 'requester' ? 'min-w-[900px]' : 'min-w-[1100px]'}`}>
+          : <div className="mx-auto w-full overflow-x-auto rounded-xl border border-line-soft bg-white"><table className={`mx-auto w-full table-fixed text-left text-sm ${role === 'requester' ? 'min-w-[900px]' : 'min-w-[1350px]'}`}>
               {role === 'requester'
                 ? <colgroup><col className="w-[8%]" /><col className="w-[34%]" /><col className="w-[15%]" /><col className="w-[13%]" /><col className="w-[16%]" /><col className="w-[14%]" /></colgroup>
-                : <colgroup><col className="w-[7%]" /><col className="w-[20%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col className="w-[15%]" /><col className="w-[6%]" /><col className="w-[12%]" /><col className="w-[8%]" /></colgroup>}
+                : <colgroup><col className="w-[7%]" /><col className="w-[18%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col className="w-[13%]" /><col className="w-[6%]" /><col className="w-[10%]" /><col className="w-[14%]" /></colgroup>}
               <thead className="bg-pill/50 text-xs text-ink-muted"><tr>
                 {['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', ...(role === 'requester' ? [] : ['Requester', 'Card last 4', 'Total']), role === 'requester' ? 'Delivery status' : 'Status / Report'].map(label => <th key={label} className={`px-2 py-3 ${label === 'Company' || label === 'Status / Report' || label === 'Delivery status' ? 'text-center' : ''} ${label === 'Total' ? 'text-right' : ''}`}>{label}</th>)}
               </tr></thead>
@@ -549,10 +583,22 @@ export default function PurchaseHistory() {
     {actionMessage && <p role="status" className="text-sm text-ink-muted">{actionMessage}</p>}
     {contextMenu && <>
       <button type="button" aria-label="Close purchase actions" onClick={() => setContextMenu(null)} className="fixed inset-0 z-40 cursor-default" />
-      <div role="menu" aria-label="Purchase actions" style={{ left: contextMenu.x, top: contextMenu.y }} className="fixed z-50 min-w-56 rounded-lg border border-line bg-white p-1 shadow-lg">
-        {reportedPurchaseIds.has(contextMenu.purchaseId) ? <span role="menuitem" aria-disabled="true" className="block px-3 py-2 text-sm text-ink-muted">Already reported to Bookkeeping</span>
-          : notificationMarks[contextMenu.purchaseId] ? <button type="button" role="menuitem" onClick={() => { clearNotificationMark(contextMenu.purchaseId); setContextMenu(null); setActionMessage('Sent status cleared.') }} className="block w-full rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-pill">Clear sent status</button>
-          : <button type="button" role="menuitem" onClick={() => { saveNotificationMark(contextMenu.purchaseId, true); setContextMenu(null); setActionMessage('Marked as sent manually.') }} className="block w-full rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-pill">Mark as sent manually</button>}
+      <div aria-label="Purchase actions" style={{ left: contextMenu.x, top: contextMenu.y }} className="fixed z-50 min-w-56 rounded-lg border border-line bg-white p-2 shadow-lg">
+        {(() => {
+          const row = rows.find(item => item.id === contextMenu.purchaseId)
+          if (!row) return null
+          const isCreator = row.created_by_user_id === user?.id
+          return <>
+            {role !== 'requester' && isCreator && (reportedPurchaseIds.has(row.id)
+              ? <span className="block px-2 py-2 text-sm text-ink-muted">Already reported to Bookkeeping</span>
+              : notificationMarks[row.id]
+                ? <button type="button" onClick={() => { clearNotificationMark(row.id); setContextMenu(null); setActionMessage('Sent status cleared.') }} className="block w-full rounded-md px-2 py-2 text-left text-sm text-ink hover:bg-pill">Clear sent status</button>
+                : <button type="button" onClick={() => { saveNotificationMark(row.id, true); setContextMenu(null); setActionMessage('Marked as sent manually.') }} className="block w-full rounded-md px-2 py-2 text-left text-sm text-ink hover:bg-pill">Mark as sent manually</button>)}
+            {canMarkDelivered(row) && !row.cancelled_at && <label className="mt-1 block border-t border-line-soft px-2 pt-2 text-xs text-ink-muted">Delivery completion date
+              <input type="date" aria-label="Delivery completion date" defaultValue={row.delivery_completed_at?.slice(0, 10) ?? ''} disabled={completingDeliveryId === row.id} onChange={event => { if (event.target.value) void setDeliveryCompletionDate(row, event.target.value) }} className="mt-1 block w-full rounded-md border border-line px-2 py-1.5 text-sm text-ink disabled:opacity-50" />
+            </label>}
+          </>
+        })()}
       </div>
     </>}
   </div>
