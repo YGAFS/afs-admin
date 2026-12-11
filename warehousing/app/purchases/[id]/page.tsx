@@ -48,7 +48,7 @@ type Line = {
 }
 
 type LineDraft = Omit<Line, 'id'> & { id: string | null }
-type Attachment = { id: string; file_name: string; storage_path: string; attachment_type: string; created_at: string }
+type Attachment = { id: string; file_name: string; storage_path: string; mime_type: string | null; attachment_type: string; created_at: string }
 type EditDraft = {
   title: string
   notes: string
@@ -99,6 +99,10 @@ function numberOrNull(value: string) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
+function isImageAttachment(file: Attachment) {
+  return file.mime_type?.startsWith('image/') || /\.(avif|gif|jpe?g|png|svg|webp)$/i.test(file.file_name)
+}
+
 export default function PurchaseDetailPage() {
   const { id } = useParams() as { id: string }
   const router = useRouter()
@@ -143,7 +147,7 @@ export default function PurchaseDetailPage() {
       setPurchase(purchaseData)
       const [{ data: itemRows }, { data: fileRows }] = await Promise.all([
         supabase.from('purchase_lines').select('id,item_id,raw_vendor_product_name,vendor_sku,product_url,quantity,unit_price,line_subtotal').eq('purchase_id', id).order('created_at'),
-        supabase.from('purchase_attachments').select('id,file_name,storage_path,attachment_type,created_at').eq('purchase_id', id).order('created_at', { ascending: false }),
+        supabase.from('purchase_attachments').select('id,file_name,storage_path,mime_type,attachment_type,created_at').eq('purchase_id', id).order('created_at', { ascending: false }),
       ])
       if (!active) return
       const loadedLines = (itemRows as Line[]) ?? []
@@ -388,6 +392,15 @@ export default function PurchaseDetailPage() {
       </section>
       <div className="flex justify-end gap-3"><button type="button" onClick={() => { setEditing(false); setError(null) }} disabled={saving} className="rounded-lg border border-line px-4 py-2 text-sm text-ink-muted hover:bg-pill">Cancel</button><button type="button" onClick={saveChanges} disabled={saving} className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-ink/90 disabled:opacity-50">{saving ? 'Saving...' : 'Save changes'}</button></div>
     </> : <>
+      {attachments.some(isImageAttachment) && <section className="overflow-hidden rounded-xl border border-line-soft bg-white">
+        <h2 className="border-b border-line-soft px-5 py-4 text-sm font-semibold">Image previews</h2>
+        <div className="space-y-4 p-4">{attachments.filter(isImageAttachment).map(file => <figure key={file.id} className="overflow-hidden rounded-lg border border-line-soft bg-pill/30">
+          {file.url ? <a href={file.url} target="_blank" rel="noreferrer" aria-label={`Open ${file.file_name}`} className="block">
+            <img src={file.url} alt={`Preview of ${file.file_name}`} className="mx-auto max-h-[70vh] w-full object-contain" />
+          </a> : <p className="p-4 text-sm text-ink-faint">Preview unavailable for {file.file_name}.</p>}
+          <figcaption className="border-t border-line-soft px-3 py-2 text-xs text-ink-muted">{file.file_name}</figcaption>
+        </figure>)}</div>
+      </section>}
       <section className="rounded-xl border border-line-soft bg-white p-5"><h2 className="mb-3 text-sm font-semibold">Purchase details</h2><dl className="grid gap-3 text-sm sm:grid-cols-2"><Detail label="Email description" value={purchase.description} /><Detail label="Expected delivery" value={purchase.expected_delivery_date} /><Detail label="Total" value={purchase.total == null ? null : `${purchase.currency} ${Number(purchase.total).toFixed(2)}`} />{purchase.notes && <div className="sm:col-span-2"><dt className="text-ink-muted">Notes</dt><dd className="mt-1 whitespace-pre-wrap text-ink">{purchase.notes}</dd></div>}</dl></section>
       <section className="overflow-hidden rounded-xl border border-line-soft bg-white"><h2 className="border-b border-line-soft px-5 py-4 text-sm font-semibold">Items</h2>{lines.length ? <ul className="divide-y divide-line-soft">{lines.map(line => <li key={line.id} className="flex justify-between gap-4 px-5 py-3 text-sm"><span>{line.raw_vendor_product_name}{line.vendor_sku && <span className="block text-xs text-ink-muted">SKU {line.vendor_sku}</span>}</span><span className="shrink-0 text-ink-muted">{line.quantity ?? '—'} · {line.line_subtotal == null ? '—' : `${purchase.currency} ${Number(line.line_subtotal).toFixed(2)}`}</span></li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-faint">No item lines.</p>}</section>
       <section className="overflow-hidden rounded-xl border border-line-soft bg-white"><h2 className="border-b border-line-soft px-5 py-4 text-sm font-semibold">Invoice and attachments</h2>{attachments.length ? <ul className="divide-y divide-line-soft">{attachments.map(file => <li key={file.id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm"><span>📎 {file.file_name}<span className="ml-2 text-xs text-ink-muted">{file.attachment_type}</span></span>{file.url ? <a href={file.url} target="_blank" rel="noreferrer" className="shrink-0 text-signal-pos underline">View file</a> : <span className="text-xs text-ink-faint">File unavailable</span>}</li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-faint">No invoice or attachments uploaded.</p>}</section>

@@ -18,6 +18,8 @@ type PurchaseRow = {
   expected_delivery_date: string | null
   order_number: string | null
   created_at: string
+  created_by_email: string
+  card_last4_snapshot: string | null
   total: number | null
   currency: string
   purchase_request_id: string | null
@@ -78,7 +80,7 @@ export default function PurchaseHistory() {
       setLoadError(null)
       const { data: purchases, error: purchaseError } = await supabase
         .from('purchases')
-        .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,total,currency,purchase_request_id')
+        .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,created_by_email,card_last4_snapshot,total,currency,purchase_request_id')
         .order('created_at', { ascending: false })
 
       if (!active) return
@@ -166,15 +168,17 @@ export default function PurchaseHistory() {
       : loading ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">Loading purchases...</p>
         : !rows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No recorded purchases yet.</p>
           : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
-            : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[900px] text-left text-sm">
-              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Purchase', 'Company', 'Vendor', 'Order date', 'Expected delivery', 'Request', 'Total'].map(label => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead>
+            : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[1180px] text-left text-sm">
+              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total'].map(label => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead>
               <tbody>{visibleRows.map(row => <tr key={row.id} title={row.notes || undefined} className="border-t border-line-soft">
+                <td className="px-4 py-3">{row.company_id.toUpperCase()}</td>
                 <td className="px-4 py-3"><Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>
                   {row.item_names.length > 0 && <div className="mt-1 max-w-64 truncate text-xs text-ink-muted" title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
                 </td>
-                <td className="px-4 py-3">{row.company_id.toUpperCase()}</td><td className="px-4 py-3">{row.vendor_name || '—'}</td>
+                <td className="px-4 py-3">{row.vendor_name || '—'}</td>
                 <td className="px-4 py-3">{row.order_date || '—'}</td><td className="px-4 py-3">{row.expected_delivery_date || '—'}</td>
-                <td className="px-4 py-3">{row.purchase_request_id || 'Direct purchase'}</td><td className="px-4 py-3">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td>
+                <td className="px-4 py-3">{row.created_by_email || '—'}</td><td className="px-4 py-3">{row.card_last4_snapshot || '—'}</td>
+                <td className="px-4 py-3">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td>
               </tr>)}</tbody>
             </table></div>}
   </div>
