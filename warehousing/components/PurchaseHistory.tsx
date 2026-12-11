@@ -484,7 +484,7 @@ export default function PurchaseHistory() {
       (companyFilter === 'all' || row.company_id === companyFilter) &&
       (!orderDateFrom || (!!row.order_date && row.order_date >= orderDateFrom)) &&
       (!orderDateTo || (!!row.order_date && row.order_date <= orderDateTo)) &&
-      (!vendorFilter || row.vendor_name === vendorFilter) &&
+      (!vendorFilter || row.vendor_name?.toLocaleLowerCase().includes(vendorFilter.trim().toLocaleLowerCase())) &&
       terms.every(term => row.search_text.includes(term))
     )
 
@@ -532,9 +532,8 @@ export default function PurchaseHistory() {
       <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Order date from</span><input type="date" value={orderDateFrom} onChange={event => setOrderDateFrom(event.target.value)} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink" /></label>
       <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Order date to</span><input type="date" value={orderDateTo} onChange={event => setOrderDateTo(event.target.value)} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink" /></label>
       <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Vendor / purchase source</span>
-        <select value={vendorFilter} onChange={event => setVendorFilter(event.target.value)} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink">
-          <option value="">All vendors</option>{vendorOptions.map(vendor => <option key={vendor} value={vendor}>{vendor}</option>)}
-        </select>
+        <input value={vendorFilter} onChange={event => setVendorFilter(event.target.value)} list="purchase-vendor-options" placeholder="All vendors" autoComplete="off" className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink" />
+        <datalist id="purchase-vendor-options">{vendorOptions.map(vendor => <option key={vendor} value={vendor} />)}</datalist>
       </label>
       {advancedFilterCount > 0 && <div className="sm:col-span-2 lg:col-span-4"><button type="button" onClick={() => { setCompanyFilter('all'); setOrderDateFrom(''); setOrderDateTo(''); setVendorFilter('') }} className="text-xs font-medium text-ink-muted underline hover:text-ink">Clear advanced filters</button></div>}
     </div>}

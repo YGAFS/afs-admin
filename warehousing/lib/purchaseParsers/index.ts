@@ -1,4 +1,5 @@
 import { amazonParser } from './amazon'
+import { costcoParser } from './costco'
 import { officebuggyParser } from './officebuggy'
 import { ulineParser } from './uline'
 import type { ParsedPurchaseSuggestion, PurchaseParseInput, PurchaseParser } from './types'
@@ -6,6 +7,7 @@ import type { ParsedPurchaseSuggestion, PurchaseParseInput, PurchaseParser } fro
 const parsers: PurchaseParser[] = [
   ulineParser,
   officebuggyParser,
+  costcoParser,
   amazonParser,
   // Add other supplier parsers here as needed.
 ]
