@@ -50,7 +50,9 @@ export default function AdminPage() {
     </div>
   )
 
-  if (section === 'requests' && role && role !== 'none') return <RequestList config={{ title: 'Purchase Requests', subtitle: 'Select a request to review it and record the completed purchase.', scope: 'all', columnSet: 'purchasing' }} role={role} userEmail={user?.email ?? null} />
+  if (!role || role === 'none') return null
+  if (role !== 'admin') return <div className="p-8 text-sm text-ink-muted">Admin access is required.</div>
+  if (section === 'requests') return <RequestList config={{ title: 'Purchase Requests', subtitle: 'Select a request to review it and record the completed purchase.', scope: 'all', columnSet: 'purchasing' }} role={role} userEmail={user?.email ?? null} />
 
   return (
     <AdminWorkspace section={section} direct={direct} settings={settings} />
