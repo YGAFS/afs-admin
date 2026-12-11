@@ -304,12 +304,12 @@ export default function PurchaseHistory() {
           : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
             : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[1100px] table-fixed text-left text-sm">
               <colgroup><col className="w-[7%]" /><col className="w-[20%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col className="w-[15%]" /><col className="w-[6%]" /><col className="w-[20%]" /></colgroup>
-              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total'].map(label => <th key={label} className="px-2 py-3">{label}</th>)}</tr></thead>
+              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total'].map(label => <th key={label} className={`px-2 py-3 ${label === 'Company' ? 'text-center' : ''}`}>{label}</th>)}</tr></thead>
               <tbody>{visibleRows.map(row => {
                 const isCreator = !!user?.id && row.created_by_user_id === user.id
                 const mark = notificationMarks[row.id]
                 return <tr key={row.id} title={row.notes || undefined} onContextMenu={event => handlePurchaseContextMenu(event, row)} className="border-t border-line-soft">
-                <td className="whitespace-nowrap px-2 py-3">{row.company_id.toUpperCase()}</td>
+                <td className="whitespace-nowrap px-2 py-3 text-center">{row.company_id.toUpperCase()}</td>
                 <td className="px-2 py-3"><Link href={`/purchases/${row.id}`} title={row.notes || undefined} className="block truncate font-semibold text-ink hover:underline">{row.title || row.purchase_number}</Link>
                   {row.item_names.length > 0 && <div className="mt-1 truncate text-xs text-ink-muted" title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
                 </td>
@@ -319,7 +319,7 @@ export default function PurchaseHistory() {
                 <td className="px-2 py-3 tabular-nums"><div className="flex flex-wrap items-center gap-2">
                   <span className="whitespace-nowrap">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</span>
                   {isCreator && <>
-                    <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-1.5 py-1 text-[11px] font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Email Bookkeeper'}</button>
+                    <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>
                     {mark && <span title={mark.manually ? 'Marked sent manually' : `Sent ${new Date(mark.sentAt).toLocaleString()}`} className="whitespace-nowrap text-xs font-medium text-emerald-700">Sent{mark.manually ? ' ✓' : ''}</span>}
                   </>}
                 </div></td>
