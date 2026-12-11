@@ -177,7 +177,6 @@ export default function PurchaseDetailPage() {
   const canDelete = !!purchase && (role === 'admin' || (!!user?.id && purchase.created_by_user_id === user.id))
   const canNotifyBookkeeping = !!purchase && (role === 'admin' || (!!user?.id && purchase.created_by_user_id === user.id))
   const visibleLocations = locations.filter(location => location.company_id === (draft?.company_id ?? purchase?.company_id))
-  const visibleMethods = paymentMethods.filter(method => method.company_id === (draft?.company_id ?? purchase?.company_id))
 
   function beginEdit() {
     if (!purchase) return
@@ -372,7 +371,7 @@ export default function PurchaseDetailPage() {
             if (category) updateDraft('description', category.name)
           }} className={inputClass}><option value="">Select</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></Field>
           <Field label="Email description"><input value={draft.description} onChange={event => updateDraft('description', event.target.value)} className={inputClass} /></Field>
-          <Field label="Payment method"><select value={draft.payment_method_id} onChange={event => updateDraft('payment_method_id', event.target.value)} className={inputClass}><option value="">Select</option>{visibleMethods.map(method => <option key={method.id} value={method.id}>{method.label}</option>)}</select></Field>
+          <Field label="Payment method"><select value={draft.payment_method_id} onChange={event => updateDraft('payment_method_id', event.target.value)} className={inputClass}><option value="">Select</option>{paymentMethods.map(method => <option key={method.id} value={method.id}>{method.company_id.toUpperCase()} · {method.label}</option>)}</select></Field>
           <Field label="Subtotal"><input type="number" min="0" step="0.01" value={draft.subtotal} onChange={event => updateDraft('subtotal', event.target.value)} className={inputClass} /></Field>
           <Field label="Tax"><input type="number" min="0" step="0.01" value={draft.tax} onChange={event => updateDraft('tax', event.target.value)} className={inputClass} /></Field>
           <Field label="Shipping"><input type="number" min="0" step="0.01" value={draft.shipping} onChange={event => updateDraft('shipping', event.target.value)} className={inputClass} /></Field>

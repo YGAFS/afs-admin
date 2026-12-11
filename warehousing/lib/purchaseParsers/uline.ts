@@ -50,16 +50,16 @@ function priceValues(text: string) {
 
 function productName(row: string) {
   return row
-    .replace(/\bS-\d{4,}\b/gi, '')
+    .replace(/\bS\s*-\s*\d{4,}\b/gi, '')
     .replace(/[$S]\s*[0-9Oo,]+\.[0-9Oo]{2}(?:\/[A-Z]+)?/gi, '')
     .replace(/\s+/g, ' ')
-    .replace(/^[|•\-\s]+|[|•\-\s]+$/g, '')
+    .replace(/^[=|•\-\s]+|[=|•\-\s]+$/g, '')
     .trim()
 }
 
 function parseLines(text: string): ParsedPurchaseLine[] {
   const rows = text.split(/\n+/).map(row => row.trim()).filter(Boolean)
-  const skuRows = rows.map((row, index) => ({ row, index, match: row.match(/\b(S-\d{4,})\b/i) })).filter(value => value.match)
+  const skuRows = rows.map((row, index) => ({ row, index, match: row.match(/\b(S\s*-\s*\d{4,})\b/i) })).filter(value => value.match)
   const result: ParsedPurchaseLine[] = []
 
   for (let skuIndex = 0; skuIndex < skuRows.length; skuIndex += 1) {
@@ -72,7 +72,7 @@ function parseLines(text: string): ParsedPurchaseLine[] {
     const candidates = nearbyRows
       .map(productName)
       .filter(row => row.length >= 8 && !ignored.test(row) && !/^\d+(?:\.\d+)?$/.test(row) && !/^\$?[0-9,.]+(?:\/[A-Z]+)?$/i.test(row))
-    const name = candidates.find(row => /[A-Za-z]{3}/.test(row) && !/^S-\d+$/i.test(row))
+    const name = candidates.find(row => /[A-Za-z]{3}/.test(row) && !/^S\s*-\s*\d+$/i.test(row))
     const segment = rows.slice(entry.index, end).join(' ')
     const prices = priceValues(segment)
     const unitPrice = prices[0]?.value
@@ -86,13 +86,44 @@ function parseLines(text: string): ParsedPurchaseLine[] {
     if (!name) continue
     result.push({
       rawVendorProductName: name,
-      vendorSku: entry.match?.[1]?.toUpperCase(),
+      vendorSku: entry.match?.[1]?.replace(/\s+/g, '').toUpperCase(),
       quantity,
       unitPrice,
       lineTotal: lineTotal ?? (unitPrice == null ? undefined : Number((unitPrice * quantity).toFixed(2))),
     })
   }
-  return result
+  // Uline OCR frequently puts the item description, unit price, quantity,
+  // and extended price on one row but misses the small SKU below the name.
+  for (const row of rows) {
+    if (/\b(?:subtotal|tax|shipping|total|unit price|ext\.? price|order details|payment)\b/i.test(row)) continue
+    const prices = priceValues(row)
+    if (prices.length < 2) continue
+    const name = productName(row.slice(0, prices[0].index))
+    if (name.length < 8 || !/[A-Za-z]{3}/.test(name)) continue
+    const unitPrice = prices[0].value
+    const lineTotal = prices[prices.length - 1].value
+    const betweenPrices = row.slice(prices[0].index + prices[0].text.length, prices[prices.length - 1].index)
+    const readQuantity = betweenPrices.match(/\b(\d{1,4})\b/)?.[1]
+    const ratio = unitPrice ? lineTotal / unitPrice : 0
+    const inferredQuantity = ratio >= 1 && Math.abs(ratio - Math.round(ratio)) < 0.02 ? Math.round(ratio) : undefined
+    const sku = row.match(/\b(S\s*-\s*\d{4,})\b/i)?.[1]?.replace(/\s+/g, '').toUpperCase()
+    result.push({
+      rawVendorProductName: name,
+      vendorSku: sku,
+      quantity: inferredQuantity ?? Number(readQuantity ?? 1),
+      unitPrice,
+      lineTotal,
+    })
+  }
+
+  const unique: ParsedPurchaseLine[] = []
+  for (const line of result) {
+    const key = line.rawVendorProductName.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    const existingIndex = unique.findIndex(value => value.rawVendorProductName.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() === key)
+    if (existingIndex < 0) unique.push(line)
+    else unique[existingIndex] = { ...unique[existingIndex], ...line, vendorSku: line.vendorSku ?? unique[existingIndex].vendorSku }
+  }
+  return unique
 }
 
 function shippingAddress(text: string) {
@@ -123,11 +154,11 @@ export const ulineParser: PurchaseParser = {
       orderDate: parseDateAfter(text, /order\s+date/i),
       expectedDeliveryDate: parseDateAfter(text, /delivered/i),
       orderNumber: parseOrderNumber(text),
-      subtotal: labeledAmount(text, /^subtotal\b/i),
-      tax: labeledAmount(text, /^tax\b/i),
-      shipping: labeledAmount(text, /^shipping\b/i),
-      total: labeledAmount(text, /^total\b/i),
-      currency: /\buline\s*\.?\s*ca\b|\bCAD\b|\bCanada\b/i.test(text) ? 'CAD' : 'USD',
+      subtotal: labeledAmount(text, /\bsubtotal\b/i),
+      tax: labeledAmount(text, /\btax\b/i),
+      shipping: labeledAmount(text, /\bshipping\b/i),
+      total: labeledAmount(text, /\btotal\b/i),
+      currency: /\bUSD\b|\bUS\s*\$/i.test(text) || /\buline\s*\.com\b/i.test(text) ? 'USD' : 'CAD',
       shippingLocationText: shippingAddress(text),
       lines,
       warnings: [],

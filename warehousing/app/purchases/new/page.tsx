@@ -22,6 +22,11 @@ function cardMatchesLocation(method: PaymentMethod, locationName: string) {
   return facilityNames.includes(target) || `${method.notes ?? ''} ${method.label}`.toLocaleLowerCase().includes(target)
 }
 
+function cardForLocation(methods: PaymentMethod[], locationName: string, preferredCompany: CompanyId) {
+  const matchingMethods = methods.filter(method => cardMatchesLocation(method, locationName))
+  return matchingMethods.find(method => method.company_id === preferredCompany) ?? matchingMethods[0]
+}
+
 type Currency = 'CAD' | 'USD'
 type Classification = 'unclassified' | 'existing' | 'new'
 type AttachmentType = 'invoice' | 'receipt' | 'screenshot' | 'other'
@@ -213,7 +218,7 @@ export default function NewPurchasePage() {
   useEffect(() => {
     supabase.from('utility_locations').select('id,company_id,name,region,city,address').eq('company_id', companyId).order('sort_order')
       .then(({ data }) => setLocations((data as Location[]) ?? []))
-    supabase.from('payment_methods').select('id,company_id,label,notes').eq('company_id', companyId).order('label')
+    supabase.from('payment_methods').select('id,company_id,label,notes').order('company_id').order('label')
       .then(({ data }) => setPaymentMethods((data as PaymentMethod[]) ?? []))
   }, [companyId])
 
@@ -222,19 +227,19 @@ export default function NewPurchasePage() {
 
   useEffect(() => {
     if (requestId || !cardLinked || !selectedLocation) return
-    const matchedCard = paymentMethods.find(method => cardMatchesLocation(method, selectedLocation.name))
+    const matchedCard = cardForLocation(paymentMethods, selectedLocation.name, companyId)
     if (!matchedCard) return
     setPaymentMethodId(matchedCard.id)
     setCardLast4(matchedCard.label.match(/(\d{4})(?!.*\d)/)?.[1] ?? '')
-  }, [requestId, cardLinked, selectedLocation, paymentMethods])
+  }, [requestId, cardLinked, selectedLocation, paymentMethods, companyId])
 
   useEffect(() => {
     if (!cardLinked || !/^\d{4}$/.test(cardLast4)) return
     const matchingMethods = paymentMethods.filter(method => method.label.match(/(\d{4})(?!.*\d)/)?.[1] === cardLast4)
-    const facilityMatch = selectedLocation && matchingMethods.find(method => cardMatchesLocation(method, selectedLocation.name))
-    const matchedCard = facilityMatch ?? matchingMethods[0]
+    const facilityMatch = selectedLocation && cardForLocation(matchingMethods, selectedLocation.name, companyId)
+    const matchedCard = facilityMatch ?? matchingMethods.find(method => method.company_id === companyId) ?? matchingMethods[0]
     if (matchedCard && paymentMethodId !== matchedCard.id) setPaymentMethodId(matchedCard.id)
-  }, [cardLast4, cardLinked, paymentMethods, paymentMethodId, selectedLocation])
+  }, [cardLast4, cardLinked, paymentMethods, paymentMethodId, selectedLocation, companyId])
   const companyLabel = companyId.toUpperCase()
   const money = total ? `${currency === 'USD' ? 'US$' : '$'}${Number(total).toFixed(2)}` : '$0.00'
   const emailSubject = `${orderDate || 'YYYY-MM-DD'} / ${money} / card ${cardLast4 || '0000'} / ${companyLabel} ${purchaseTitle.trim() || description.trim() || 'Purchase'} (from ${vendorName.trim() || 'Vendor'}) / ${selectedLocation?.city || selectedLocation?.name || 'Location'} / ${companyLabel}/`
@@ -746,12 +751,12 @@ export default function NewPurchasePage() {
               const method = paymentMethods.find(value => value.id === nextId)
               const last4 = method?.label.match(/(\d{4})(?!.*\d)/)?.[1]
               if (last4) setCardLast4(last4)
-            }} className={inputClass}><option value="">Select</option>{paymentMethods.map(method => <option key={method.id} value={method.id}>{method.label}</option>)}</select>
+            }} className={inputClass}><option value="">Select</option>{paymentMethods.map(method => <option key={method.id} value={method.id}>{method.company_id.toUpperCase()} · {method.label}</option>)}</select>
             <button type="button" className="mt-1 text-xs text-signal-pos underline" onClick={() => {
               const next = !cardLinked
               setCardLinked(next)
               const location = locations.find(value => value.id === locationId)
-              const matchedCard = location && paymentMethods.find(method => cardMatchesLocation(method, location.name))
+              const matchedCard = location && cardForLocation(paymentMethods, location.name, companyId)
               if (next && matchedCard) {
                 setPaymentMethodId(matchedCard.id)
                 setCardLast4(matchedCard.label.match(/(\d{4})(?!.*\d)/)?.[1] ?? '')
