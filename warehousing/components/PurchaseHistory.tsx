@@ -24,6 +24,7 @@ type PurchaseRow = {
   currency: string
   purchase_request_id: string | null
   item_names: string[]
+  search_text: string
 }
 
 type SortKey = 'item-asc' | 'created-desc' | 'created-asc' | 'order-desc' | 'order-asc'
@@ -41,6 +42,14 @@ const DEFAULT_SORT: SortKey = 'item-asc'
 
 function isSortKey(value: string | null): value is SortKey {
   return SORT_OPTIONS.some(option => option.value === value)
+}
+
+function addSearchValue(values: string[], value: unknown) {
+  if (typeof value === 'number') {
+    values.push(String(value), value.toFixed(2))
+  } else if (typeof value === 'string' && value.trim()) {
+    values.push(value.trim())
+  }
 }
 
 export default function PurchaseHistory() {
@@ -80,7 +89,7 @@ export default function PurchaseHistory() {
       setLoadError(null)
       const { data: purchases, error: purchaseError } = await supabase
         .from('purchases')
-        .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,created_by_email,card_last4_snapshot,total,currency,purchase_request_id')
+        .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,created_by_email,card_last4_snapshot,total,currency,purchase_request_id,shipping_location_text,description,subtotal,tax,shipping,status,category_id,location_id,payment_method_id')
         .order('created_at', { ascending: false })
 
       if (!active) return
@@ -93,28 +102,58 @@ export default function PurchaseHistory() {
 
       const purchaseRows = purchases ?? []
       const ids = purchaseRows.map(row => row.id)
-      const { data: lines, error: linesError } = ids.length
-        ? await supabase.from('purchase_lines').select('purchase_id,raw_vendor_product_name').in('purchase_id', ids)
-        : { data: [], error: null }
+      const [linesResult, attachmentsResult, methodsResult, categoriesResult, locationsResult, itemsResult] = await Promise.all([
+        ids.length ? supabase.from('purchase_lines').select('purchase_id,raw_vendor_product_name,vendor_sku,product_url,quantity,unit_price,line_subtotal,item_id').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
+        ids.length ? supabase.from('purchase_attachments').select('purchase_id,file_name,attachment_type').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
+        supabase.from('payment_methods').select('id,label,notes'),
+        supabase.from('purchase_categories').select('id,name'),
+        supabase.from('utility_locations').select('id,name,region,city,address'),
+        supabase.from('items').select('id,name,description'),
+      ])
 
       if (!active) return
-      if (linesError) {
-        setLoadError(linesError.message)
+      const relatedDataError = linesResult.error || attachmentsResult.error
+      if (relatedDataError) {
+        setLoadError(relatedDataError.message)
         setRows([])
         setLoading(false)
         return
       }
 
       const namesByPurchase = new Map<string, string[]>()
-      for (const line of lines ?? []) {
+      const searchByPurchase = new Map<string, string[]>()
+      const itemNamesById = new Map((itemsResult.data ?? []).map(item => [item.id, [item.name, item.description].filter(Boolean).join(' ')]))
+      for (const line of linesResult.data ?? []) {
         const name = line.raw_vendor_product_name?.trim()
-        if (!name) continue
-        const names = namesByPurchase.get(line.purchase_id) ?? []
-        names.push(name)
-        namesByPurchase.set(line.purchase_id, names)
+        if (name) {
+          const names = namesByPurchase.get(line.purchase_id) ?? []
+          names.push(name)
+          namesByPurchase.set(line.purchase_id, names)
+        }
+        const values = searchByPurchase.get(line.purchase_id) ?? []
+        for (const value of [line.raw_vendor_product_name, line.vendor_sku, line.product_url, line.quantity, line.unit_price, line.line_subtotal, line.item_id, line.item_id ? itemNamesById.get(line.item_id) : null]) addSearchValue(values, value)
+        searchByPurchase.set(line.purchase_id, values)
       }
 
-      setRows(purchaseRows.map(row => ({ ...row, item_names: namesByPurchase.get(row.id) ?? [] })) as PurchaseRow[])
+      const attachmentsByPurchase = new Map<string, string[]>()
+      for (const file of attachmentsResult.data ?? []) {
+        const values = attachmentsByPurchase.get(file.purchase_id) ?? []
+        addSearchValue(values, file.file_name)
+        addSearchValue(values, file.attachment_type)
+        attachmentsByPurchase.set(file.purchase_id, values)
+      }
+      const labelsById = new Map<string, string>()
+      for (const method of methodsResult.data ?? []) labelsById.set(method.id, [method.label, method.notes].filter(Boolean).join(' '))
+      for (const category of categoriesResult.data ?? []) labelsById.set(category.id, category.name || '')
+      for (const location of locationsResult.data ?? []) labelsById.set(location.id, [location.name, location.region, location.city, location.address].filter(Boolean).join(' '))
+
+      setRows(purchaseRows.map(row => {
+        const values: string[] = []
+        for (const value of [row.id, row.purchase_number, row.title, row.notes, row.company_id, row.vendor_name, row.order_date, row.expected_delivery_date, row.order_number, row.created_at, row.created_by_email, row.card_last4_snapshot, row.total, row.currency, row.purchase_request_id, row.shipping_location_text, row.description, row.subtotal, row.tax, row.shipping, row.status, row.category_id, row.location_id, row.payment_method_id]) addSearchValue(values, value)
+        for (const id of [row.category_id, row.location_id, row.payment_method_id]) if (id) addSearchValue(values, labelsById.get(id))
+        values.push(...(searchByPurchase.get(row.id) ?? []), ...(attachmentsByPurchase.get(row.id) ?? []))
+        return { ...row, item_names: namesByPurchase.get(row.id) ?? [], search_text: values.join(' ').toLocaleLowerCase() }
+      }) as PurchaseRow[])
       setLoading(false)
     }
     void load()
@@ -122,17 +161,8 @@ export default function PurchaseHistory() {
   }, [])
 
   const visibleRows = useMemo(() => {
-    const term = search.trim().toLocaleLowerCase()
-    const filtered = rows.filter(row => (companyFilter === 'all' || row.company_id === companyFilter) && (!term || [
-      row.purchase_number,
-      row.title,
-      row.notes,
-      row.company_id,
-      row.vendor_name,
-      row.order_number,
-      row.purchase_request_id,
-      ...row.item_names,
-    ].some(value => value?.toLocaleLowerCase().includes(term))))
+    const terms = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+    const filtered = rows.filter(row => (companyFilter === 'all' || row.company_id === companyFilter) && terms.every(term => row.search_text.includes(term)))
 
     return filtered.sort((a, b) => {
       if (sort === 'item-asc') {
@@ -154,7 +184,7 @@ export default function PurchaseHistory() {
     <div className="flex flex-col gap-3 rounded-xl border border-line-soft bg-white p-4 sm:flex-row">
       <label className="min-w-0 flex-1">
         <span className="sr-only">Search purchases</span>
-        <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search item, purchase number, vendor..." className="w-full rounded-lg border border-line px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink/20" />
+        <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search purchases, items, prices, requester..." className="w-full rounded-lg border border-line px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink/20" />
       </label>
       <label className="flex items-center gap-2 text-sm text-ink-muted">
         <span className="shrink-0">Sort by</span>
