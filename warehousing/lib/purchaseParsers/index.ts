@@ -1,7 +1,9 @@
 import { amazonParser } from './amazon'
+import { officebuggyParser } from './officebuggy'
 import type { ParsedPurchaseSuggestion, PurchaseParseInput, PurchaseParser } from './types'
 
 const parsers: PurchaseParser[] = [
+  officebuggyParser,
   amazonParser,
   // Future vendor parsers belong here: Uline, Staples, ...
 ]
