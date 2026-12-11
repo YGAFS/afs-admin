@@ -226,12 +226,12 @@ export default function NewPurchasePage() {
   const selectedLocation = locations.find(location => location.id === locationId)
 
   useEffect(() => {
-    if (requestId || !cardLinked || !selectedLocation) return
+    if (!cardLinked || !selectedLocation) return
     const matchedCard = cardForLocation(paymentMethods, selectedLocation.name, companyId)
     if (!matchedCard) return
     setPaymentMethodId(matchedCard.id)
     setCardLast4(matchedCard.label.match(/(\d{4})(?!.*\d)/)?.[1] ?? '')
-  }, [requestId, cardLinked, selectedLocation, paymentMethods, companyId])
+  }, [cardLinked, selectedLocation, paymentMethods, companyId])
 
   useEffect(() => {
     if (!cardLinked || !/^\d{4}$/.test(cardLast4)) return
@@ -744,24 +744,24 @@ export default function NewPurchasePage() {
             <textarea value={purchaseNotes} onChange={event => setPurchaseNotes(event.target.value)} className={`${inputClass} min-h-20 resize-y`} placeholder="Optional notes for this purchase" />
           </Field>
           <Field label="Payment Method">
-            <select value={paymentMethodId} onChange={event => {
+            <select value={paymentMethodId} disabled={cardLinked} onChange={event => {
               const nextId = event.target.value
-              setCardLinked(false)
               setPaymentMethodId(nextId)
               const method = paymentMethods.find(value => value.id === nextId)
               const last4 = method?.label.match(/(\d{4})(?!.*\d)/)?.[1]
               if (last4) setCardLast4(last4)
-            }} className={inputClass}><option value="">Select</option>{paymentMethods.map(method => <option key={method.id} value={method.id}>{method.company_id.toUpperCase()} · {method.label}</option>)}</select>
+            }} className={`${inputClass} disabled:cursor-not-allowed disabled:bg-pill disabled:text-ink-muted`}><option value="">Select</option>{paymentMethods.map(method => <option key={method.id} value={method.id}>{method.company_id.toUpperCase()} · {method.label}</option>)}</select>
             <button type="button" className="mt-1 text-xs text-signal-pos underline" onClick={() => {
               const next = !cardLinked
               setCardLinked(next)
               const location = locations.find(value => value.id === locationId)
               const matchedCard = location && cardForLocation(paymentMethods, location.name, companyId)
-              if (next && matchedCard) {
-                setPaymentMethodId(matchedCard.id)
-                setCardLast4(matchedCard.label.match(/(\d{4})(?!.*\d)/)?.[1] ?? '')
+              if (next) {
+                setPaymentMethodId(matchedCard?.id ?? '')
+                setCardLast4(matchedCard?.label.match(/(\d{4})(?!.*\d)/)?.[1] ?? '')
               }
-            }}>{cardLinked ? 'Unlink auto card' : 'Link facility card'}</button>
+            }}>{cardLinked ? (paymentMethodId ? 'Unlink facility card' : 'Choose a card manually') : 'Link facility card'}</button>
+            {cardLinked && !paymentMethodId && selectedLocation && <span className="mt-1 block text-xs text-ink-faint">No card is linked to {selectedLocation.name}. Choose a card manually to continue.</span>}
           </Field>
           <Field label="Subtotal"><MoneyInput value={subtotal} onChange={setSubtotal} /></Field>
           <Field label="Tax"><MoneyInput value={tax} onChange={setTax} /></Field>
