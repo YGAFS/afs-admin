@@ -22,6 +22,8 @@ type PurchaseRow = {
   created_by_user_id: string
   created_by_email: string
   card_last4_snapshot: string | null
+  cancelled_at: string | null
+  cancelled_by_user_id: string | null
   total: number | null
   currency: string
   purchase_request_id: string | null
@@ -58,7 +60,7 @@ function addSearchValue(values: string[], value: unknown) {
 }
 
 export default function PurchaseHistory() {
-  const { user } = useAuth()
+  const { user, role } = useAuth()
   const [rows, setRows] = useState<PurchaseRow[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -70,8 +72,10 @@ export default function PurchaseHistory() {
   const [notificationMarks, setNotificationMarks] = useState<Record<string, NotificationMark>>({})
   const [reportedPurchaseIds, setReportedPurchaseIds] = useState<Set<string>>(new Set())
   const [sendingPurchaseId, setSendingPurchaseId] = useState<string | null>(null)
+  const [cancellingPurchaseId, setCancellingPurchaseId] = useState<string | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<PurchaseContextMenu | null>(null)
+  const canCancelPurchases = role === 'admin' || role === 'purchasing' || role === 'bookkeeping'
   const notificationStorageKey = user?.id ? `warehousing:bookkeeper-notified:${user.id}` : null
 
   function saveNotificationMark(purchaseId: string, manually: boolean) {
@@ -198,6 +202,32 @@ export default function PurchaseHistory() {
     }
   }
 
+  async function cancelPurchase(row: PurchaseRow) {
+    if (!user?.id || !canCancelPurchases || row.cancelled_at) return
+    const title = row.title || row.vendor_name || 'this purchase'
+    if (!window.confirm(`Has “${title}” and its payment already been cancelled outside this app? Confirming records the cancellation here; it will not contact the vendor or reverse the card charge.`)) return
+
+    setCancellingPurchaseId(row.id)
+    setActionMessage(null)
+    const cancelledAt = new Date().toISOString()
+    try {
+      const { error } = await supabase.from('purchases').update({
+        cancelled_at: cancelledAt,
+        cancelled_by_user_id: user.id,
+      }).eq('id', row.id)
+      if (error) {
+        setActionMessage(`Could not mark the purchase as cancelled: ${error.message}`)
+      } else {
+        setRows(current => current.map(item => item.id === row.id ? { ...item, cancelled_at: cancelledAt, cancelled_by_user_id: user.id } : item))
+        setActionMessage('Purchase and payment cancellation recorded.')
+      }
+    } catch (caught) {
+      setActionMessage(caught instanceof Error ? caught.message : 'Could not mark the purchase as cancelled.')
+    } finally {
+      setCancellingPurchaseId(null)
+    }
+  }
+
   function handlePurchaseContextMenu(event: MouseEvent<HTMLTableRowElement>, row: PurchaseRow) {
     if (!user?.id || row.created_by_user_id !== user.id) return
     event.preventDefault()
@@ -231,7 +261,7 @@ export default function PurchaseHistory() {
       setLoadError(null)
       const { data: purchases, error: purchaseError } = await supabase
         .from('purchases')
-        .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,created_by_user_id,created_by_email,card_last4_snapshot,total,currency,purchase_request_id,shipping_location_text,description,subtotal,tax,shipping,status,category_id,location_id,payment_method_id')
+        .select('id,purchase_number,title,notes,company_id,vendor_name,order_date,expected_delivery_date,order_number,created_at,created_by_user_id,created_by_email,card_last4_snapshot,cancelled_at,cancelled_by_user_id,total,currency,purchase_request_id,shipping_location_text,description,subtotal,tax,shipping,status,category_id,location_id,payment_method_id')
         .order('created_at', { ascending: false })
 
       if (!active) return
@@ -344,7 +374,7 @@ export default function PurchaseHistory() {
           : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
             : <div className="overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="w-full min-w-[1100px] table-fixed text-left text-sm">
               <colgroup><col className="w-[7%]" /><col className="w-[20%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col className="w-[15%]" /><col className="w-[6%]" /><col className="w-[12%]" /><col className="w-[8%]" /></colgroup>
-              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total', 'Report'].map(label => <th key={label} className={`px-2 py-3 ${label === 'Company' || label === 'Report' ? 'text-center' : ''} ${label === 'Total' ? 'text-right' : ''}`}>{label}</th>)}</tr></thead>
+              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>{['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', 'Requester', 'Card last 4', 'Total', 'Status / Report'].map(label => <th key={label} className={`px-2 py-3 ${label === 'Company' || label === 'Status / Report' ? 'text-center' : ''} ${label === 'Total' ? 'text-right' : ''}`}>{label}</th>)}</tr></thead>
               <tbody>{visibleRows.map(row => {
                 const isCreator = !!user?.id && row.created_by_user_id === user.id
                 const mark = notificationMarks[row.id]
@@ -358,8 +388,12 @@ export default function PurchaseHistory() {
                 <td className="whitespace-nowrap px-2 py-3">{row.order_date || '—'}</td><td className="whitespace-nowrap px-2 py-3">{row.expected_delivery_date || '—'}</td>
                 <td className="px-2 py-3"><span className="block truncate" title={row.created_by_email}>{row.created_by_email || '—'}</span></td><td className="whitespace-nowrap px-2 py-3">{row.card_last4_snapshot || '—'}</td>
                 <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td>
-                <td className="px-2 py-3 text-center">{alreadyReported || (isCreator && mark) ? <span title={alreadyReported ? 'Bookkeeper report email is recorded in the shared purchase history.' : mark?.manually ? 'Marked sent manually' : `Sent ${new Date(mark?.sentAt ?? '').toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Reported</span>
-                  : isCreator && <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>}</td>
+                <td className="px-2 py-3 text-center"><div className="flex flex-col items-center gap-1">
+                  {row.cancelled_at && <span title={`Cancellation recorded ${new Date(row.cancelled_at).toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700">Cancelled</span>}
+                  {canCancelPurchases && !row.cancelled_at && <button type="button" onClick={() => void cancelPurchase(row)} disabled={cancellingPurchaseId === row.id} title="Record purchase and payment cancellation" aria-label={`Mark ${row.title || row.purchase_number} as cancelled`} className="whitespace-nowrap rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-wait disabled:opacity-50">{cancellingPurchaseId === row.id ? 'Saving…' : 'Cancel'}</button>}
+                  {alreadyReported || (isCreator && mark) ? <span title={alreadyReported ? 'Bookkeeper report email is recorded in the shared purchase history.' : mark?.manually ? 'Marked sent manually' : `Sent ${new Date(mark?.sentAt ?? '').toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Reported</span>
+                    : isCreator && !row.cancelled_at && <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>}
+                </div></td>
               </tr>
               })}</tbody>
             </table></div>}
