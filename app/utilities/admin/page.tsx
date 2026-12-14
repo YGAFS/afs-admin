@@ -6,8 +6,8 @@ import { useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/app/providers'
 
-type Thread = { id: string; subject: string; sender_email: string; created_at: string }
-type Notification = { id: string; bill_id: string; bill_name: string; status: 'queued' | 'sending' | 'sent' | 'failed'; created_at: string; sent_at: string | null; graph_message_id?: string | null }
+type Thread = { id: string; root_message_id?: string; subject: string; sender_email: string; created_at: string }
+type Notification = { id: string; bill_id: string; bill_name: string; notification_type?: 'bill_updated' | 'root'; status: 'queued' | 'sending' | 'sent' | 'failed'; created_at: string; sent_at: string | null; graph_message_id?: string | null }
 type Bill = { id: string; provider: string | null; utility_name: string; account_number?: string | null; company_id?: string | null; location_id?: string | null; created_at?: string; utility_locations?: { name?: string | null; city?: string | null } | { name?: string | null; city?: string | null }[] | null }
 type RecipientGroup = { id: string; label: string }
 
@@ -150,6 +150,9 @@ function UtilityEmailPanel() {
 
   const sent = notifications.filter(item => item.status === 'sent')
   const sentEmailIds = new Set(sent.map(item => item.graph_message_id ?? item.id))
+  const rootBillIds = new Set(notifications.filter(item => item.notification_type === 'root' && item.status === 'sent').map(item => item.bill_id))
+  const hasRootRecords = notifications.some(item => item.notification_type === 'root')
+  const legacyRootSent = Boolean(thread && !hasRootRecords)
   const allBillsSelected = bills.length > 0 && bills.every(bill => selectedBillIds.includes(bill.id))
   return (
     <section className="mt-6 rounded-xl border border-line-soft bg-white p-6 shadow-sm">
@@ -173,7 +176,7 @@ function UtilityEmailPanel() {
       </div>
       {thread && <div className="mt-4 rounded-lg bg-pill px-3 py-2 text-xs text-ink-muted"><span className="font-semibold text-ink">{thread.subject}</span> · First email sent</div>}
       {thread && <details className="mt-5" open>
-        <summary className="cursor-pointer text-sm font-semibold text-ink">Emails sent in this thread: {sentEmailIds.size + 1}</summary>
+        <summary className="cursor-pointer text-sm font-semibold text-ink">Emails sent in this thread: {new Set([...sentEmailIds, thread.root_message_id ?? thread.id]).size}</summary>
         <div className="mt-3 space-y-2 border-l-2 border-line pl-3 text-sm">
           <div className="text-ink-muted">Monthly initial notification</div>
           {sent.map(item => <div key={item.id} className="text-ink">{item.bill_name}</div>)}
@@ -198,14 +201,16 @@ function UtilityEmailPanel() {
         </label>
         <div className="mt-3 divide-y divide-line-soft rounded-lg border border-line-soft">
           {bills.map(bill => {
-            const prior = notifications.find(item => item.bill_id === bill.id)
-            const isNew = !prior
+            const prior = notifications.find(item => item.bill_id === bill.id && item.notification_type !== 'root')
+            const wasInLegacyRoot = legacyRootSent && Boolean(bill.created_at && thread?.created_at && new Date(bill.created_at) <= new Date(thread.created_at))
+            const isSent = prior?.status === 'sent' || rootBillIds.has(bill.id) || wasInLegacyRoot
+            const statusLabel = prior && prior.status !== 'sent' ? `Email ${prior.status}` : isSent ? `Email sent ${formatDateTime(prior?.sent_at ?? notifications.find(item => item.bill_id === bill.id && item.notification_type === 'root')?.sent_at)}` : 'Email not sent yet'
             return <div key={bill.id} className="flex items-center justify-between gap-3 px-3 py-3">
               <div className="flex min-w-0 items-start gap-3">
                 <input type="checkbox" checked={selectedBillIds.includes(bill.id)} disabled={busy} onChange={event => setSelectedBillIds(current => event.target.checked ? [...current, bill.id] : current.filter(id => id !== bill.id))} aria-label={`Select ${bill.provider ?? bill.utility_name}`} className="mt-1" />
-                <div className="min-w-0"><div className="text-sm font-medium text-ink">{bill.provider ?? bill.utility_name}</div><div className="mt-0.5 text-xs text-ink-muted">{COMPANY_LABEL[bill.company_id ?? ''] ?? bill.company_id ?? '—'} · {Array.isArray(bill.utility_locations) ? (bill.utility_locations[0]?.name ?? bill.utility_locations[0]?.city) : (bill.utility_locations?.name ?? bill.utility_locations?.city) ?? 'No location'} · Account {bill.account_number?.trim() ? `****${bill.account_number.trim().slice(-4)}` : '—'}</div><div className="mt-1 text-xs text-ink-muted">Uploaded {formatDateTime(bill.created_at)} · {prior?.sent_at ? `Email sent ${formatDateTime(prior.sent_at)}` : prior ? `Email ${prior.status}` : 'Email not sent yet'}</div></div>
+                <div className="min-w-0"><div className="text-sm font-medium text-ink">{bill.provider ?? bill.utility_name}</div><div className="mt-0.5 text-xs text-ink-muted">{COMPANY_LABEL[bill.company_id ?? ''] ?? bill.company_id ?? '—'} · {Array.isArray(bill.utility_locations) ? (bill.utility_locations[0]?.name ?? bill.utility_locations[0]?.city) : (bill.utility_locations?.name ?? bill.utility_locations?.city) ?? 'No location'} · Account {bill.account_number?.trim() ? `****${bill.account_number.trim().slice(-4)}` : '—'}</div><div className="mt-1 text-xs text-ink-muted">Uploaded {formatDateTime(bill.created_at)} · {statusLabel}</div></div>
               </div>
-              <span className={`shrink-0 text-xs font-semibold ${isNew ? 'text-blue-700' : 'text-ink-muted'}`}>{isNew ? 'New' : 'Sent'}</span>
+              <span className={`shrink-0 text-xs font-semibold ${isSent ? 'text-emerald-700' : prior ? 'text-amber-700' : 'text-blue-700'}`}>{isSent ? 'Sent' : prior ? prior.status : 'New'}</span>
             </div>
           })}
           {!bills.length && <div className="px-3 py-4 text-sm text-ink-faint">No bills for this month.</div>}

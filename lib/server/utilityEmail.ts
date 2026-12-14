@@ -119,6 +119,28 @@ async function monthlyBillBody(client: SupabaseClient, year: number, month: numb
   return `<div style="font-family:Arial,Helvetica,sans-serif;color:#172033;max-width:760px;margin:0 auto;line-height:1.5"><h2 style="text-align:center;margin:0 0 18px;color:#111827">${escapeHtml(title)}</h2><p style="text-align:center">Utility bill tracking is now available.</p><p style="text-align:center">Please review current bills, due dates, and payment status below.</p>${note}${billTable(bills.data as Bill[]) || '<p style="text-align:center">No bills have been registered yet.</p>'}<p style="text-align:center;margin:24px 0"><a href="${dashboardUrl()}" style="display:inline-block;background:#111827;color:#ffffff;text-decoration:none;font-weight:bold;padding:11px 20px;border-radius:6px">View Utility Dashboard</a></p><p style="text-align:center;color:#4b5563">Updates to individual bills will be posted in this email thread.</p></div>`
 }
 
+async function recordRootEmail(client: SupabaseClient, threadId: string, graphMessageId: string, year: number, month: number, billIds?: string[]) {
+  const range = monthRange(year, month)
+  let query = client.from('utility_bills').select('id').gte('created_at', range.start).lt('created_at', range.end)
+  if (billIds?.length) query = query.in('id', billIds)
+  const result = await query
+  if (result.error) throw result.error
+  const sentAt = new Date().toISOString()
+  const rows = (result.data ?? []).map(({ id }) => ({
+    bill_id: id,
+    thread_id: threadId,
+    notification_type: 'root',
+    idempotency_key: `root:${threadId}:${graphMessageId}:${id}`,
+    status: 'sent',
+    graph_message_id: graphMessageId,
+    attempt_count: 1,
+    sent_at: sentAt,
+  }))
+  if (!rows.length) return
+  const inserted = await client.from('utility_email_notifications').insert(rows)
+  if (inserted.error) throw inserted.error
+}
+
 function billTable(bills: Bill[]) {
   const rows = bills.map(bill => {
     const name = bill.provider ?? bill.utility_name
@@ -163,7 +185,14 @@ export async function ensureMonthlyThread(client: SupabaseClient, year: number, 
     if (raced.data) return raced.data
     throw inserted.error
   }
-  await graph(`/users/${encodeURIComponent(sender)}/messages/${encodeURIComponent(created.id)}/send`, { method: 'POST' })
+  try {
+    await graph(`/users/${encodeURIComponent(sender)}/messages/${encodeURIComponent(created.id)}/send`, { method: 'POST' })
+  } catch (error) {
+    const cleanup = await client.from('utility_email_threads').delete().eq('id', inserted.data.id)
+    if (cleanup.error) console.error('[utility-email-thread] unable to remove unsent root thread', cleanup.error)
+    throw error
+  }
+  await recordRootEmail(client, inserted.data.id, created.id, year, month, billIds)
   return inserted.data
 }
 
@@ -178,6 +207,7 @@ export async function resendMonthlyThread(client: SupabaseClient, year: number, 
   const updated = await client.from('utility_email_threads').update({ root_message_id: draft.id, conversation_id: draft.conversationId ?? null, subject: title, recipients }).eq('id', thread.data.id).select('*').single()
   if (updated.error) throw updated.error
   await graph(`/users/${encodeURIComponent(sender)}/messages/${encodeURIComponent(draft.id)}/send`, { method: 'POST' })
+  await recordRootEmail(client, updated.data.id, draft.id, year, month)
   return { ...updated.data, resent: true }
 }
 
