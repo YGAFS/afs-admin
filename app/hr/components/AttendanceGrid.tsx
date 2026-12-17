@@ -946,7 +946,7 @@ export default function AttendanceGrid({ companyId, companyCode, year, month, on
                       <span className="text-xs text-ink-muted">{t('grid.minutes', locale)}</span>
                       <button disabled={!pendingHours || Number(pendingHours) < 1 || Number(pendingHours) > 1440}
                         onClick={e => { e.stopPropagation(); const minutes = Number(pendingHours); if (minutes >= 1 && minutes <= 1440) addEntry(editing.empId, editing.day, opt.code, Math.round(minutes / 60 * 1_000_000) / 1_000_000) }}
-                        className="bg-pill0 hover:bg-ink disabled:bg-line disabled:text-white disabled:opacity-70 text-white px-2 py-0.5 rounded text-xs ml-1">
+                        className="bg-ink hover:bg-ink/80 disabled:bg-line disabled:text-white disabled:opacity-70 text-white px-2 py-0.5 rounded text-xs ml-1">
                         {t('grid.confirm', locale)}
                       </button>
                     </div>
