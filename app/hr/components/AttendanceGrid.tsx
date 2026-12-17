@@ -167,6 +167,13 @@ export default function AttendanceGrid({ companyId, companyCode, year, month, on
   const [flagReason, setFlagReason] = useState('')
   const [colMenu,   setColMenu]   = useState<{ day: number; top: number; left: number } | null>(null)
   const dropRef    = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const menu = dropRef.current
+    if (!menu || !dropPos) return
+    const rect = menu.getBoundingClientRect()
+    const top = Math.max(8, Math.min(dropPos.top, window.innerHeight - rect.height - 8))
+    if (top !== dropPos.top) setDropPos(pos => pos ? { ...pos, top } : pos)
+  }, [dropPos, pendingCode, pendingHours, editing])
   const menuRef    = useRef<HTMLDivElement>(null)
   const noteCtxRef = useRef<HTMLDivElement>(null)
   const colMenuRef = useRef<HTMLDivElement>(null)
@@ -784,7 +791,7 @@ export default function AttendanceGrid({ companyId, companyCode, year, month, on
                               const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
                               const top = rect.bottom + 2
                               const left = Math.min(rect.left, window.innerWidth - 192)
-                              setDropPos({ top: Math.min(top, window.innerHeight - 320), left: Math.max(4, left) })
+                              setDropPos({ top, left: Math.max(4, left) })
                               setEditing({ empId: emp.id, day: d })
                             }}
                             onContextMenu={e => {
@@ -866,7 +873,7 @@ export default function AttendanceGrid({ companyId, companyCode, year, month, on
                       </td>
                       <td className="border border-line text-center">
                         <span className={`text-xs ${(empYS?.ot ?? 0) > 0 ? 'text-amber-600 font-semibold' : 'text-ink-faint'}`}>
-                          {(empYS?.ot ?? 0) > 0 ? `${empYS!.ot}h` : '—'}
+                          {(empYS?.ot ?? 0) > 0 ? `${Number(empYS!.ot.toFixed(2))}h` : '—'}
                         </span>
                       </td>
                     </tr>
@@ -899,7 +906,7 @@ export default function AttendanceGrid({ companyId, companyCode, year, month, on
               <>
                 {dayEntries.map(en => (
                   <div key={en.code} className={`flex items-center justify-between px-3 py-1 text-xs ${CODE_COLOR[en.code]}`}>
-                    <span className="font-medium">{en.code}{en.hours ? ` — ${en.hours}h` : ''}</span>
+                    <span className="font-medium">{en.code}{en.hours ? ` — ${Number(en.hours.toFixed(2))}h` : ''}</span>
                     <span className="flex items-center gap-0.5">
                       <button
                         type="button"
@@ -933,13 +940,13 @@ export default function AttendanceGrid({ companyId, companyCode, year, month, on
                       <input type="number" value={pendingHours}
                         onChange={e => setPendingHours(e.target.value)}
                         placeholder={t('grid.hours_placeholder', locale)}
-                        min="0.5" max="24" step="0.5" autoFocus
+                        min="1" max="1440" step="1" autoFocus
                         className="w-16 border rounded px-2 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-ink"
                         onClick={e => e.stopPropagation()} />
-                      <span className="text-xs text-ink-muted">{t('grid.hours', locale)}</span>
-                      <button disabled={!pendingHours}
-                        onClick={e => { e.stopPropagation(); if (pendingHours) addEntry(editing.empId, editing.day, opt.code, parseFloat(pendingHours)) }}
-                        className="bg-pill0 disabled:bg-line text-white px-2 py-0.5 rounded text-xs ml-1">
+                      <span className="text-xs text-ink-muted">{t('grid.minutes', locale)}</span>
+                      <button disabled={!pendingHours || Number(pendingHours) < 1 || Number(pendingHours) > 1440}
+                        onClick={e => { e.stopPropagation(); const minutes = Number(pendingHours); if (minutes >= 1 && minutes <= 1440) addEntry(editing.empId, editing.day, opt.code, Math.round(minutes / 60 * 100) / 100) }}
+                        className="bg-pill0 hover:bg-ink disabled:bg-line disabled:text-white disabled:opacity-70 text-white px-2 py-0.5 rounded text-xs ml-1">
                         {t('grid.confirm', locale)}
                       </button>
                     </div>
