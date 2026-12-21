@@ -1,4 +1,5 @@
 import type { Bbox, LoggerMessage, Page, Worker } from 'tesseract.js'
+import { reflowUlineScreenshot } from './ulineOcr'
 
 let workerPromise: Promise<Worker> | null = null
 let progressListener: ((progress: number, status: string) => void) | undefined
@@ -19,6 +20,31 @@ function getWorker() {
     })
   }
   return workerPromise
+}
+
+async function readUlineTable(file: File, worker: Worker) {
+  const bitmap = await createImageBitmap(file)
+  try {
+    const scale = Math.min(2, 3000 / Math.max(bitmap.width, bitmap.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(bitmap.width * scale)
+    canvas.height = Math.round(bitmap.height * scale)
+    const context = canvas.getContext('2d')
+    if (!context) return undefined
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+
+    const { PSM } = await import('tesseract.js')
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT })
+    try {
+      const result = await worker.recognize(canvas, {}, { blocks: true })
+      return reflowUlineScreenshot(result.data)
+    } finally {
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO })
+    }
+  } finally {
+    bitmap.close()
+  }
 }
 
 async function readCostcoColumns(file: File, worker: Worker, page: Page) {
@@ -111,6 +137,11 @@ export async function recognizeImageLocally(file: File, onProgress?: (progress: 
     const text = result.data.text.trim()
 
     try {
+      if (/\buline\b/i.test(text) && /order\s+(?:details|date)|order\s*#/i.test(text)) {
+        const table = await readUlineTable(file, worker)
+        if (table && /unit price|ext\.?\s*price/i.test(table)) return table
+        return text
+      }
       const costcoText = await readCostcoColumns(file, worker, result.data)
       if (costcoText) return costcoText
     } catch {

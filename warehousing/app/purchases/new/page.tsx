@@ -315,8 +315,10 @@ export default function NewPurchasePage() {
       })))
     }
 
+    const locationSource = suggestion.parserId === 'uline' && suggestion.shippingLocationText
+      ? suggestion.shippingLocationText : sourceText
     const possibleLocation = locations.find(location => {
-      const haystack = sourceText.toLowerCase()
+      const haystack = locationSource.toLowerCase()
       return haystack.includes(location.name.toLowerCase()) || !!location.city && haystack.includes(location.city.toLowerCase())
     })
     if (possibleLocation) setLocationId(current => current || possibleLocation.id)
