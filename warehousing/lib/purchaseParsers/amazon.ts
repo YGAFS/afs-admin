@@ -14,6 +14,10 @@ export function isAmazonOrder(text: string) {
       && /\b(?:ask a product-related question|return or replace items)\b/i.test(text))
 }
 
+export const amazonSellerLabel = /\bsold\s*by(?=\s|[:.]|$)\s*[:.]?/i
+
+const productButton = /\b(?:buy it again|cancel [fi]tems?|return (?:or replace )?items?|track package|ask a product.related question|write a product review|print packing slip)\b/i
+
 function amount(value: string | undefined, ocrMode = false) {
   if (!value) return undefined
   const normalized = value.replace(/,/g, '').replace(/[Oo]/g, '0')
@@ -232,27 +236,29 @@ function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurc
   }
 
   for (let index = 0; index < rows.length; index += 1) {
-    if (!/sold by\s*:/i.test(rows[index])) continue
-    const nextSeller = rows.findIndex((row, rowIndex) => rowIndex > index && /sold by\s*:/i.test(row))
+    if (!amazonSellerLabel.test(rows[index])) continue
+    const nextSeller = rows.findIndex((row, rowIndex) => rowIndex > index && amazonSellerLabel.test(row))
     const blockEnd = nextSeller < 0 ? rows.length : nextSeller
-    const sellerBlock = rows.slice(index + 1, blockEnd)
-    const nameParts = rows.slice(Math.max(0, index - 3), index)
-      .filter(candidate => !/^(arriving|delivered|order details|ship to|payment method|order summary|buy it again|return items|track package|write a product review|sold by)/i.test(candidate))
-      .filter(candidate => !/^[\$S]?\s*[0-9,.]+$/.test(candidate) && !/^(qty|quantity)\s*:?\s*\d+/i.test(candidate))
-      .map(candidate => candidate.replace(/\(\s*(?:cancel items?|write a product review|track package|return items?).*$/i, '').trim())
-      .filter(Boolean)
+    const detailRows = rows.slice(index + 1, blockEnd)
+    const nearby = detailRows.join(' ')
+    const nameParts: string[] = []
+    for (let before = index - 1; before >= Math.max(0, index - 6); before -= 1) {
+      const row = rows[before]
+      const title = row.split(productButton)[0].replace(/[()|~—]+\s*$/, '').trim()
+      if (!title || title.search(deliveryMarker) === 0 || amazonSellerLabel.test(title)
+        || /^(?:placed by|order details|order summary|grand total|payment method|ship to|(?:qty|quantity)\b|["“']?\s*[$S]\s*\d)/i.test(title)) break
+      nameParts.unshift(title)
+    }
     const name = cleanProductName(nameParts.join(' '))
     if (!name || name.length < 4) continue
-    const nearby = sellerBlock.join(' ')
-    const priceMatch = nearby.match(/[\$S]\s*([0-9Oo,]+(?:[.,][0-9Oo]{1,2})?)/)
+    const priceMatch = detailRows.map(row => row.match(/^["“'|~=_]*\s*[$S]\s*([0-9Oo,]+(?:[.,][0-9Oo]{1,2})?)(?!\w)/)).find(Boolean)
     const quantityMatch = nearby.match(/(?:qty|quantity)\s*:?\s*(\d+(?:\.\d+)?)/i)
-    let unitPrice = amount(priceMatch?.[1]?.replace(/,(?=\d{2}$)/, '.'), ocrMode)
+    const unitPrice = amount(priceMatch?.[1]?.replace(/,(?=\d{2}$)/, '.'), ocrMode)
     let quantity = quantityMatch ? Number(quantityMatch[1]) : undefined
     if (!quantity && ocrMode) {
       const circledQuantity = nearby.match(/(?:^|\s)(\d{1,3})\)\s/)
       if (circledQuantity) quantity = Number(circledQuantity[1])
     }
-    if (!unitPrice) continue
     if (!quantity) quantity = 1
     found.push({
       rawVendorProductName: name,
@@ -332,6 +338,7 @@ export const amazonParser: PurchaseParser = {
     if (!suggestion.orderNumber) suggestion.warnings.push('Order number was not recognized.')
     if (suggestion.total == null) suggestion.warnings.push('Order total was not recognized.')
     if (!suggestion.lines.length) suggestion.warnings.push('Product lines were not recognized.')
+    else if (suggestion.lines.some(line => line.lineTotal == null)) suggestion.warnings.push('Verify the missing product amounts.')
     return suggestion
   },
 }

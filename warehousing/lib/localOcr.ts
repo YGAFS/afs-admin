@@ -1,5 +1,5 @@
 import type { Bbox, LoggerMessage, Page, Worker } from 'tesseract.js'
-import { extractAmazonDeliveryDate, isAmazonOrder } from './purchaseParsers/amazon'
+import { amazonSellerLabel, extractAmazonDeliveryDate, isAmazonOrder } from './purchaseParsers/amazon'
 import { cambridgeWaterEmailParser } from './purchaseParsers/cambridgeWaterEmail'
 import { reflowUlineScreenshot } from './ulineOcr'
 
@@ -168,37 +168,108 @@ async function readCostcoColumns(file: File, worker: Worker, page: Page) {
   }
 }
 
-async function readAmazonDeliveryBanner(file: File, worker: Worker, page: Page, reference: Date) {
+function amazonDeliveryBanner(text: string, reference: Date) {
+  const rows = text.split(/\n+/).map(row => row.trim()).filter(Boolean)
+  for (const [index, row] of rows.entries()) {
+    if (extractAmazonDeliveryDate(row, reference)) return row
+    const next = rows[index + 1]
+    if (next && !extractAmazonDeliveryDate(next, reference)) {
+      const pair = `${row}\n${next}`
+      if (extractAmazonDeliveryDate(pair, reference)) return pair
+    }
+  }
+  return undefined
+}
+
+async function readAmazonOrderColumns(file: File, worker: Worker, page: Page) {
   const lines = page.blocks?.flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines)) ?? []
-  const summaryEnd = lines.find(line => /^placed by\b/i.test(line.text.trim()))
-    ?? lines.find(line => /^grand total\b/i.test(line.text.trim()))
-  const seller = lines.find(line => /\bsold by\s*:/i.test(line.text)
-    && (!summaryEnd || line.bbox.y0 > summaryEnd.bbox.y1))
+  const grandTotal = lines.find(line => /^grand total\b/i.test(line.text.trim()))
+  const summaryEnd = lines.find(line => /^placed by\b/i.test(line.text.trim())) ?? grandTotal
+  const summaryLabel = lines.flatMap(line => line.words.filter((word, index) =>
+    /^order$/i.test(word.text) && /^summary$/i.test(line.words[index + 1]?.text ?? '')))[0]
+
+  const sellers = lines.filter(line => amazonSellerLabel.test(line.text) && (!summaryEnd || line.bbox.y0 > summaryEnd.bbox.y1))
+  const firstSeller = sellers[0]
+  const sellerLabel = firstSeller?.words.find(word => /^sold(?:by)?(?=[:.]|$)/i.test(word.text))
+  const columnStart = sellerLabel?.bbox.x0
+  const titleStart = columnStart == null ? undefined : lines.find(line =>
+    line.bbox.y0 > (summaryEnd?.bbox.y1 ?? 0) && line.bbox.y1 <= firstSeller.bbox.y0
+    && line.words.some(word => Math.abs(word.bbox.x0 - columnStart) <= 8 && /[a-z]{2}/i.test(word.text)))
+
   const bitmap = await createImageBitmap(file)
   try {
-    // The delivery banner sits after the summary and before the first product.
-    const top = summaryEnd?.bbox.y1
-      ?? Math.max(0, (seller?.bbox.y0 ?? bitmap.height * 0.65) - Math.round(bitmap.height * 0.25))
-    const bottom = Math.min(bitmap.height, seller?.bbox.y0 ?? top + Math.round(bitmap.height * 0.28))
-    const height = bottom - top
-    const width = Math.round(bitmap.width * 0.7)
-    if (height <= 0 || width <= 0) return undefined
-
     const canvas = document.createElement('canvas')
-    canvas.width = width * 2
-    canvas.height = height * 2
     const context = canvas.getContext('2d')
-    if (!context) return undefined
-    context.imageSmoothingQuality = 'high'
-    context.drawImage(bitmap, 0, top, width, height, 0, 0, canvas.width, canvas.height)
-    const result = await worker.recognize(canvas)
-    const rows = result.data.text.split(/\n+/).map(row => row.trim()).filter(Boolean)
-    for (const [index, row] of rows.entries()) {
-      if (extractAmazonDeliveryDate(row, reference)) return row
-      const pair = [row, rows[index + 1]].filter(Boolean).join('\n')
-      if (extractAmazonDeliveryDate(pair, reference) && !extractAmazonDeliveryDate(rows[index + 1] ?? '', reference)) return pair
+    if (!context) return page.text.trim()
+    const readRegion = async (bounds: Bbox) => {
+      const left = Math.max(0, bounds.x0)
+      const top = Math.max(0, bounds.y0)
+      const width = Math.min(bitmap.width, bounds.x1) - left
+      const height = Math.min(bitmap.height, bounds.y1) - top
+      if (width <= 0 || height <= 0) return ''
+      const scale = Math.min(2, 3000 / Math.max(width, height))
+      canvas.width = Math.round(width * scale)
+      canvas.height = Math.round(height * scale)
+      context.imageSmoothingQuality = 'high'
+      context.drawImage(bitmap, left, top, width, height, 0, 0, canvas.width, canvas.height)
+      return (await worker.recognize(canvas)).data.text.trim()
     }
-    return undefined
+
+    let summaryText = ''
+    let productText = ''
+    const { PSM } = await import('tesseract.js')
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK })
+    try {
+      if (summaryLabel && grandTotal) {
+        const summary = await readRegion({
+          x0: summaryLabel.bbox.x0 - 8,
+          x1: bitmap.width,
+          y0: summaryLabel.bbox.y0 - 8,
+          y1: grandTotal.bbox.y1 + 7,
+        })
+        if (/subtotal\s*:\s*\$/i.test(summary) && /grand total\s*:\s*\$/i.test(summary)) summaryText = summary
+      }
+      if (titleStart && columnStart != null) {
+        const right = Math.round(bitmap.width * 0.71)
+        const product = await readRegion({
+          x0: columnStart - 8,
+          x1: right,
+          y0: titleStart.bbox.y0 - 4,
+          y1: bitmap.height,
+        })
+        const rows = product.split(/\n+/)
+        const sellerCount = rows.filter(row => amazonSellerLabel.test(row)).length
+        const priceCount = rows.filter(row => /^\s*\$\s*[\d,]+\.\d{2}\b/.test(row)).length
+        if (sellerCount === sellers.length && priceCount >= sellerCount) productText = product
+      }
+    } finally {
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO })
+    }
+
+    const retained = lines.flatMap(line => {
+      if (productText && titleStart && line.bbox.y0 >= titleStart.bbox.y0) return []
+      if (summaryText && summaryLabel && grandTotal
+        && line.bbox.y1 >= summaryLabel.bbox.y0 && line.bbox.y0 <= grandTotal.bbox.y1) {
+        return [line.words.filter(word => word.bbox.x0 < summaryLabel.bbox.x0 - 8).map(word => word.text).join(' ')]
+      }
+      return [line.text.trim()]
+    })
+    const text = summaryText || productText ? [...retained, summaryText, productText].filter(Boolean).join('\n') : page.text.trim()
+    const reference = new Date()
+    if (extractAmazonDeliveryDate(text, reference)) return text
+
+    // Recover the delivery banner when full-page OCR dropped it or a crop replaced it.
+    const originalBanner = amazonDeliveryBanner(page.text, reference)
+    if (originalBanner) return `${text}\n${originalBanner}`
+    const top = summaryEnd?.bbox.y1
+      ?? Math.max(0, (firstSeller?.bbox.y0 ?? bitmap.height * 0.65) - Math.round(bitmap.height * 0.25))
+    const banner = amazonDeliveryBanner(await readRegion({
+      x0: 0,
+      x1: Math.round(bitmap.width * 0.7),
+      y0: top,
+      y1: firstSeller?.bbox.y0 ?? top + Math.round(bitmap.height * 0.28),
+    }), reference)
+    return banner ? `${text}\n${banner}` : text
   } finally {
     bitmap.close()
   }
@@ -237,13 +308,11 @@ export async function recognizeImageLocally(file: File, onProgress?: (progress: 
       // Keep the original OCR text if the optional column pass fails.
     }
 
-    const reference = new Date()
-    if (isAmazonOrder(text) && !extractAmazonDeliveryDate(text, reference)) {
+    if (isAmazonOrder(text)) {
       try {
-        const banner = await readAmazonDeliveryBanner(file, worker, result.data, reference)
-        if (banner) return `${text}\n${banner}`
+        return await readAmazonOrderColumns(file, worker, result.data)
       } catch {
-        // Keep the order text if the optional delivery banner pass fails.
+        // Keep the full-page OCR result when a targeted pass fails.
       }
     }
     return text

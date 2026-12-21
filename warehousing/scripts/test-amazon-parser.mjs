@@ -38,3 +38,52 @@ test('A generic invoice with a different order-number format stays generic', () 
   assert.equal(result.parserId, 'invoice')
   assert.equal(result.vendorName, undefined)
 })
+
+test('Amazon reads wrapped item details when receipt OCR joins Sold by', () => {
+  const result = amazonParser.parse({
+    ocrText: [
+      order.replace('Grand Total: $38.75', [
+        'Item(s) Subtotal: $59.99',
+        'Shipping & Handling: $0.00',
+        'Estimated $4.20',
+        'PST/RST/QST:',
+        'Estimated GST/HST: $3.00',
+        'Grand Total: $67.19',
+      ].join('\n')),
+      'Placed by Account',
+      'Arriving Thursday',
+      'Keychron M6 1000 Hz Silent Wireless Bluetooth 5.1/2.4 GHz/Wired Optical Mouse, Cancel ftems )',
+      'Lightweight 78g Programmable PixArt 3395 Sensor with up to 26K DPI/ 650 IPS for',
+      'Windows Mac Linux - Black (Ask a Product-Related Question |',
+      '® Soldby:Seller CA',
+      '“$59.99 ( Write a product review )',
+    ].join('\n'),
+    referenceDate: new Date(2026, 11, 21, 12),
+  })
+  assert.equal(result.expectedDeliveryDate, '2026-12-24')
+  assert.deepEqual([result.subtotal, result.tax, result.shipping, result.total], [59.99, 7.20, 0, 67.19])
+  assert.deepEqual(result.lines, [{
+    rawVendorProductName: 'Keychron M6 1000 Hz Silent Wireless Bluetooth 5.1/2.4 GHz/Wired Optical Mouse, Lightweight 78g Programmable PixArt 3395 Sensor with up to 26K DPI/ 650 IPS for Windows Mac Linux - Black',
+    quantity: 1,
+    unitPrice: 59.99,
+    lineTotal: 59.99,
+  }])
+})
+
+test('Amazon retains separate product prices and quantities', () => {
+  const result = amazonParser.parse({ ocrText: [
+    order,
+    'First Product with a long description',
+    'Sold by: Store 1',
+    '$8.50',
+    'Qty 2',
+    'Buy it again',
+    'Second Product',
+    'Sold by: Store 2',
+    '$12.75',
+  ].join('\n') })
+  assert.deepEqual(result.lines.map(line => [line.rawVendorProductName, line.quantity, line.lineTotal]), [
+    ['First Product with a long description', 2, 17],
+    ['Second Product', 1, 12.75],
+  ])
+})
