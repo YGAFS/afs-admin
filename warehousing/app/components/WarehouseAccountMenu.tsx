@@ -35,11 +35,10 @@ export default function WarehouseAccountMenu() {
 
   return (
     <div ref={container} className="relative z-30">
-      <button ref={button} type="button" aria-controls={menuId} aria-expanded={open}
+      <button ref={button} type="button" aria-label="My Account" title={user.email} aria-controls={menuId} aria-expanded={open}
         onClick={() => setOpen(value => !value)}
-        className="flex items-center gap-2 rounded-full pr-2 text-sm font-medium text-ink-muted hover:bg-pill hover:text-ink focus-visible:outline-2 focus-visible:outline-ink">
-        <span aria-hidden="true" className="grid size-9 place-items-center rounded-full bg-ink text-xs font-bold text-white">{initials}</span>
-        My Account
+        className="grid size-9 place-items-center rounded-full bg-ink text-xs font-bold text-white shadow-sm transition-colors hover:bg-ink/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+        {initials}
       </button>
       {open && (
         <nav id={menuId} aria-label="Account links" className="absolute right-0 top-full mt-2 w-64 overflow-hidden rounded-xl border border-line-soft bg-white shadow-lg">

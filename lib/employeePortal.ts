@@ -1,18 +1,62 @@
-import { supabase } from './supabase'
+import { createClient } from '@supabase/supabase-js'
+import { isPortalRecoveryPath, supabase, supabaseAnonKey, supabaseUrl } from './supabase'
 
-export const portalSupabase = supabase
+export const portalSupabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    storageKey: 'afs-employee-portal-auth',
+    detectSessionInUrl: url => isPortalRecoveryPath(url.pathname),
+  },
+})
 
-let sessionPromise: ReturnType<typeof portalSupabase.auth.getSession> | null = null
-portalSupabase.auth.onAuthStateChange(() => { sessionPromise = null })
+const isolatedSessionKey = 'afs-employee-portal-isolated'
+let isolatedSession = false
 
-export function getPortalSession() {
-  if (!sessionPromise) sessionPromise = portalSupabase.auth.getSession()
-  return sessionPromise
+function useIndependentPortalSession() {
+  isolatedSession = true
+  try {
+    window.localStorage.setItem(isolatedSessionKey, '1')
+  } catch {
+    // The in-memory flag still protects the current page if storage is blocked.
+  }
+}
+
+function allowsLegacyPortalSession() {
+  if (isolatedSession) return false
+  try {
+    return window.localStorage.getItem(isolatedSessionKey) !== '1'
+  } catch {
+    return false
+  }
+}
+
+export async function getPortalAuth() {
+  const portal = await portalSupabase.auth.getSession()
+  if (portal.data.session) {
+    useIndependentPortalSession()
+    return { ...portal, client: portalSupabase, legacy: false }
+  }
+  if (!allowsLegacyPortalSession()) return { ...portal, client: portalSupabase, legacy: false }
+
+  // Older Portal sign-ins used the Intranet client's session. Keep reading
+  // that session without duplicating its refresh token under a second key.
+  const legacy = await supabase.auth.getSession()
+  return { ...legacy, client: supabase, legacy: true }
+}
+
+export async function getPortalSession() {
+  const { data, error } = await getPortalAuth()
+  return { data, error }
 }
 
 export async function establishPortalSession(accessToken: string, refreshToken: string) {
-  sessionPromise = null
-  return portalSupabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken })
+  const result = await portalSupabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken })
+  if (!result.error && result.data.session) useIndependentPortalSession()
+  return result
+}
+
+export async function signOutPortal() {
+  useIndependentPortalSession()
+  return portalSupabase.auth.signOut({ scope: 'local' })
 }
 
 export function employeeSlug(name: string) {

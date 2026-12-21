@@ -45,7 +45,7 @@ export default function Shell({ role }: { role: Role }) {
   const visibleNav = role === 'admin' ? ADMIN_WORKSPACE_NAV : NAV.filter(n => n.roles.includes(role))
 
   async function handleLogout() {
-    await supabase.auth.signOut()
+    await supabase.auth.signOut({ scope: 'local' })
     router.replace('/login')
   }
 

@@ -3,14 +3,14 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { portalSupabase } from '@/lib/employeePortal'
+import { signOutPortal } from '@/lib/employeePortal'
 
 export default function PortalLayout({ children }: { children: React.ReactNode }) {
   const path = usePathname(); const router = useRouter(); const [menu, setMenu] = useState(false)
   if (path === '/portal/login' || path === '/portal/forgot-password' || path === '/portal/update-password') return <>{children}</>
   const slug = path.split('/')[2]
   const home = slug ? `/portal/${slug}` : '/portal'
-  async function logout() { await portalSupabase.auth.signOut(); router.replace('/portal/login') }
+  async function logout() { await signOutPortal(); router.replace('/portal/login') }
   return <div className="min-h-screen bg-[#f7f8fa] text-ink md:flex">
     <button aria-label="Open menu" onClick={() => setMenu(!menu)} className="fixed right-4 top-4 z-30 rounded-xl bg-white p-3 shadow md:hidden">☰</button>
     <aside className={`${menu ? 'block' : 'hidden'} fixed inset-y-0 left-0 z-20 w-72 border-r border-line-soft bg-white p-6 md:static md:block md:w-64 md:shrink-0`}>

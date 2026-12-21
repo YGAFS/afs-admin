@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { portalFetch, portalSupabase } from '@/lib/employeePortal'
+import { getPortalSession, portalFetch, portalSupabase } from '@/lib/employeePortal'
 
 export default function UpdatePasswordPage() {
   const router = useRouter()
@@ -13,7 +13,7 @@ export default function UpdatePasswordPage() {
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    portalSupabase.auth.getSession().then(({ data }) => setReady(!!data.session))
+    getPortalSession().then(({ data }) => setReady(!!data.session))
     const { data } = portalSupabase.auth.onAuthStateChange((_event, session) => { if (session) setReady(true) })
     return () => data.subscription.unsubscribe()
   }, [])

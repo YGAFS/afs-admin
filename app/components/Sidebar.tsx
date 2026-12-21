@@ -241,7 +241,7 @@ function UtilitySidebar() {
   const canSeeHr = !allowedSections || allowedSections.includes('hr')
 
   async function handleLogout() {
-    await supabase.auth.signOut()
+    await supabase.auth.signOut({ scope: 'local' })
     router.replace('/login')
   }
 
@@ -289,7 +289,7 @@ export default function Sidebar() {
   }))
 
   async function handleLogout() {
-    await supabase.auth.signOut()
+    await supabase.auth.signOut({ scope: 'local' })
     router.replace('/login')
   }
 

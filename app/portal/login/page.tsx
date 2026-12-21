@@ -3,7 +3,7 @@
 import { FormEvent, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { establishPortalSession, portalFetch, portalSupabase } from '@/lib/employeePortal'
+import { establishPortalSession, portalFetch, signOutPortal } from '@/lib/employeePortal'
 
 const GENERIC_ERROR = 'Unable to sign in. Please check your Email or Login ID and password.'
 
@@ -44,7 +44,7 @@ export default function PortalLoginPage() {
     }
     const setup = await portalFetch('/api/employee-portal/password/setup')
     if (!setup.ok) {
-      await portalSupabase.auth.signOut()
+      await signOutPortal()
       setBusy(false)
       setError(GENERIC_ERROR)
       return

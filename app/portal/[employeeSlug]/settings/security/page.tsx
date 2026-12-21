@@ -1,7 +1,7 @@
 'use client'
 
 import { FormEvent, useState } from 'react'
-import { portalSupabase } from '@/lib/employeePortal'
+import { getPortalAuth } from '@/lib/employeePortal'
 
 export default function PortalSecurityPage() {
   const [currentPassword, setCurrentPassword] = useState('')
@@ -15,7 +15,8 @@ export default function PortalSecurityPage() {
     if (password.length < 12) { setMessage('Use at least 12 characters.'); return }
     if (password !== confirm) { setMessage('Passwords do not match.'); return }
     setBusy(true)
-    const result = await portalSupabase.auth.updateUser({ password, current_password: currentPassword })
+    const { client } = await getPortalAuth()
+    const result = await client.auth.updateUser({ password, current_password: currentPassword })
     setBusy(false)
     if (result.error) { setMessage(result.error.message); return }
     setCurrentPassword(''); setPassword(''); setConfirm(''); setMessage('Password updated.')
