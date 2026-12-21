@@ -592,21 +592,14 @@ export default function PurchaseHistory() {
                     : <Link href={`/purchases/${row.id}`} title={row.notes || undefined} className={`block truncate font-semibold hover:underline ${cancelled ? 'text-gray-400 hover:text-gray-500' : 'text-ink'}`}>{title}</Link>}
                   {row.item_names.length > 0 && <div className={`mt-1 truncate text-xs ${cancelled ? 'text-gray-400' : 'text-ink-muted'}`}>{row.item_names.join(', ')}</div>}
                 </>
-                const orderUrl = row.order_status_url
                 return <tr key={row.id}
                   onContextMenu={event => handlePurchaseContextMenu(event, row)}
-                  onDoubleClick={event => {
-                    if (orderUrl && !(event.target instanceof Element && event.target.closest('a,button,input,select,textarea'))) {
-                      window.open(orderUrl, '_blank', 'noopener,noreferrer')
-                    }
-                  }}
                   className={`border-t border-line-soft ${cancelled ? 'bg-gray-50 text-gray-400' : ''}`}>
                 <td className="whitespace-nowrap px-2 py-3 text-center">{row.company_id.toUpperCase()}</td>
                 <td className="px-2 py-3">
                   {hasThumbnail && row.vendor_name
                     ? <PurchaseItemPreview name={title} client={supabase} paths={row.screenshot_paths} vendor={row.vendor_name}>{itemContent}</PurchaseItemPreview>
                     : itemContent}
-                  {orderUrl && <a href={orderUrl} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-xs font-medium text-signal-pos hover:underline">Open order status ↗</a>}
                 </td>
                 <td className="break-words px-2 py-3">{row.vendor_name || '—'}</td>
                 <td className="whitespace-nowrap px-2 py-3">{row.order_date || '—'}</td><td className="whitespace-nowrap px-2 py-3">{row.expected_delivery_date || '—'}</td>
