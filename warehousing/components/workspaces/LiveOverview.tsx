@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
+import { isScreenshot, loadDeliveryThumbnail, supportsDeliveryThumbnail } from '@/lib/loadDeliveryThumbnail'
+import { readOrderStatusUrl } from '@/lib/orderStatusUrl'
 import { useAuth } from '@/app/providers'
 import { Panel, RequestTable, type RequestRow } from './PurchaseViews'
 import styles from './workspace.module.css'
@@ -62,22 +64,11 @@ function DeliveryThumbnail({ paths, vendor }: { paths: string[]; vendor: string 
     if (!visible) return
     const controller = new AbortController()
     let objectUrl: string | null = null
-    async function load() {
-      const { cropDeliveryThumbnail } = await import('@/lib/localOcr')
-      for (const path of paths) {
-        if (controller.signal.aborted) return
-        const { data } = await supabase.storage.from('purchase-attachments')
-          .download(path, {}, { signal: controller.signal })
-        if (!data || controller.signal.aborted) continue
-        const thumbnail = await cropDeliveryThumbnail(data, vendor, controller.signal).catch(() => null)
-        if (!thumbnail || controller.signal.aborted) continue
-        objectUrl = URL.createObjectURL(thumbnail)
-        setUrl(objectUrl)
-        return
-      }
-      if (!controller.signal.aborted) setUrl(null)
-    }
-    void load().catch(() => { if (!controller.signal.aborted) setUrl(null) })
+    void loadDeliveryThumbnail(supabase, paths, vendor, controller.signal).then(thumbnail => {
+      if (controller.signal.aborted) return
+      objectUrl = thumbnail ? URL.createObjectURL(thumbnail) : null
+      setUrl(objectUrl)
+    }).catch(() => { if (!controller.signal.aborted) setUrl(null) })
     return () => {
       controller.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
@@ -153,11 +144,9 @@ export default function LiveOverview({ requestLink }: { requestLink: React.React
         && !purchase.cancelled_at && !purchase.delivery_completed_at
         && (role !== 'requester' || visibleRequestIds.has(purchase.purchase_request_id ?? '')))
       const purchaseIds = activeDeliveries.map(purchase => purchase.id)
-      const screenshotIds = activeDeliveries.filter(purchase => /\b(?:amazon|costco|uline)\b/i.test(purchase.vendor_name ?? ''))
-        .map(purchase => purchase.id)
-      if (screenshotIds.length) {
+      if (purchaseIds.length) {
         void supabase.from('purchase_attachments').select('purchase_id,storage_path,mime_type,file_name')
-          .in('purchase_id', screenshotIds).order('created_at')
+          .in('purchase_id', purchaseIds).order('created_at')
           .then(({ data }) => { if (active) setScreenshots(data ?? []) })
       }
       const lineResult = purchaseIds.length
@@ -202,15 +191,18 @@ export default function LiveOverview({ requestLink }: { requestLink: React.React
       firstProductByPurchase.set(line.purchase_id, line.raw_vendor_product_name.trim())
     }
   }
-  const pathsByPurchase = useMemo(() => {
+  const { pathsByPurchase, linksByPurchase } = useMemo(() => {
     const paths = new Map<string, string[]>()
+    const links = new Map<string, string>()
     for (const file of screenshots) {
-      if (!file.mime_type?.startsWith('image/') && !/\.(?:png|jpe?g|webp|bmp)$/i.test(file.file_name)) continue
+      const url = readOrderStatusUrl(file, file.purchase_id)
+      if (url) links.set(file.purchase_id, url)
+      if (!isScreenshot(file)) continue
       const existing = paths.get(file.purchase_id) ?? []
       existing.push(file.storage_path)
       paths.set(file.purchase_id, existing)
     }
-    return paths
+    return { pathsByPurchase: paths, linksByPurchase: links }
   }, [screenshots])
   const requestById = new Map(myRequests.map(request => [request.id, request]))
   function deliveryTitle(purchase: Purchase) {
@@ -259,12 +251,14 @@ export default function LiveOverview({ requestLink }: { requestLink: React.React
           const progress = deliveryProgress(purchase, today)
           const title = deliveryTitle(purchase)
           const paths = pathsByPurchase.get(purchase.id)
+          const orderUrl = linksByPurchase.get(purchase.id)
           return <li key={purchase.id}>
             <div className={styles.deliveryHead}>
-              {paths && purchase.vendor_name && <DeliveryThumbnail paths={paths} vendor={purchase.vendor_name} />}
+              {paths && purchase.vendor_name && supportsDeliveryThumbnail(purchase.vendor_name) && <DeliveryThumbnail paths={paths} vendor={purchase.vendor_name} />}
               <div className={styles.deliveryIdentity}>
                 <strong title={title}>{title}</strong>
                 <small>{deliveryDetails(purchase)}</small>
+                {orderUrl && <a href={orderUrl} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-xs font-medium text-signal-pos hover:underline">Open order status ↗</a>}
               </div>
               <span className={progress.overdue ? styles.deliveryOverdue : styles.deliveryTransit}>{progress.overdue ? 'Overdue' : 'In transit'}</span>
             </div>

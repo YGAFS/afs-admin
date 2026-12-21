@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { useAuth } from '@/app/providers'
 import { sendGraphMail, sendPendingMailAfterRedirect } from '@/lib/graphMail'
+import { isOrderStatusLink, readOrderStatusUrl, safeOrderStatusUrl, saveOrderStatusLink } from '@/lib/orderStatusUrl'
 import type { Category, CompanyId, Location, PaymentMethod } from '@/lib/types'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://localhost', process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? 'placeholder')
@@ -25,6 +26,7 @@ type Purchase = {
   order_date: string | null
   expected_delivery_date: string | null
   order_number: string | null
+  order_status_url: string | null
   description: string | null
   category_id: string | null
   subtotal: number | null
@@ -61,6 +63,7 @@ type EditDraft = {
   order_date: string
   expected_delivery_date: string
   order_number: string
+  order_status_url: string
   description: string
   category_id: string
   subtotal: string
@@ -82,6 +85,7 @@ function toEditDraft(purchase: Purchase): EditDraft {
     location_id: purchase.location_id ?? '', shipping_location_text: purchase.shipping_location_text ?? '',
     vendor_name: purchase.vendor_name ?? '', order_date: purchase.order_date ?? '',
     expected_delivery_date: purchase.expected_delivery_date ?? '', order_number: purchase.order_number ?? '',
+    order_status_url: purchase.order_status_url ?? '',
     description: purchase.description ?? '', category_id: purchase.category_id ?? '',
     subtotal: purchase.subtotal == null ? '' : String(purchase.subtotal),
     tax: purchase.tax == null ? '' : String(purchase.tax),
@@ -145,8 +149,6 @@ export default function PurchaseDetailPage() {
         setLoading(false)
         return
       }
-      const purchaseData = order as Purchase
-      setPurchase(purchaseData)
       const [{ data: itemRows }, { data: fileRows }] = await Promise.all([
         supabase.from('purchase_lines').select('id,item_id,raw_vendor_product_name,vendor_sku,product_url,quantity,unit_price,line_subtotal').eq('purchase_id', id).order('created_at'),
         supabase.from('purchase_attachments').select('id,file_name,storage_path,mime_type,attachment_type,created_at').eq('purchase_id', id).order('created_at', { ascending: false }),
@@ -154,7 +156,12 @@ export default function PurchaseDetailPage() {
       if (!active) return
       const loadedLines = (itemRows as Line[]) ?? []
       setLines(loadedLines)
-      const linked = await Promise.all(((fileRows as Attachment[]) ?? []).map(async file => {
+      const files = (fileRows as Attachment[]) ?? []
+      const statusLink = files.find(file => isOrderStatusLink(file, id))
+      setPurchase({ ...(order as Omit<Purchase, 'order_status_url'>),
+        order_status_url: statusLink ? readOrderStatusUrl(statusLink, id) : null,
+      })
+      const linked = await Promise.all(files.filter(file => !isOrderStatusLink(file, id)).map(async file => {
         const { data } = await supabase.storage.from('purchase-attachments').createSignedUrl(file.storage_path, 60 * 10)
         return { ...file, url: data?.signedUrl ?? '' }
       }))
@@ -234,7 +241,7 @@ export default function PurchaseDetailPage() {
     if (!window.confirm(`Delete “${purchase.title || purchase.purchase_number}” and its saved items and attachments? This cannot be undone.`)) return
     setDeleting(true)
     setError(null)
-    const { data: files } = await supabase.from('purchase_attachments').select('storage_path').eq('purchase_id', purchase.id)
+    const { data: files } = await supabase.from('purchase_attachments').select('storage_path,mime_type').eq('purchase_id', purchase.id)
     let deletion = supabase.from('purchases').delete().eq('id', purchase.id)
     if (role !== 'admin' && user?.id) deletion = deletion.eq('created_by_user_id', user.id)
     const { data: deleted, error: deleteError } = await deletion.select('id').maybeSingle()
@@ -243,13 +250,18 @@ export default function PurchaseDetailPage() {
       setDeleting(false)
       return
     }
-    const paths = (files ?? []).map(file => file.storage_path).filter(Boolean)
+    const paths = (files ?? []).filter(file => !isOrderStatusLink(file, purchase.id)).map(file => file.storage_path).filter(Boolean)
     if (paths.length) await supabase.storage.from('purchase-attachments').remove(paths)
     router.replace('/purchases')
   }
 
   async function saveChanges() {
     if (!purchase || !draft || !user?.id || !canEdit) return
+    const orderStatusUrl = safeOrderStatusUrl(draft.order_status_url)
+    if (draft.order_status_url.trim() && !orderStatusUrl) {
+      setError('Enter an order status URL starting with https:// or http://.')
+      return
+    }
     if (draft.card_last4_snapshot && !/^\d{4}$/.test(draft.card_last4_snapshot)) {
       setError('Card last 4 must contain exactly four digits.')
       return
@@ -285,6 +297,16 @@ export default function PurchaseDetailPage() {
       setSaving(false)
       return
     }
+
+    if (orderStatusUrl !== purchase.order_status_url) {
+      const { error: linkError } = await saveOrderStatusLink(supabase, purchase.id, user.id, orderStatusUrl)
+      if (linkError) {
+        setError(`Purchase details were saved, but the order status link could not be saved: ${linkError.message}`)
+        setSaving(false)
+        return
+      }
+    }
+    setPurchase({ ...purchase, ...purchaseUpdate, order_status_url: orderStatusUrl })
 
     const persistedDrafts = lineDrafts.filter(line => line.raw_vendor_product_name.trim())
     const keepIds = persistedDrafts.flatMap(line => line.id ? [line.id] : [])
@@ -328,7 +350,6 @@ export default function PurchaseDetailPage() {
       }
     }
 
-    setPurchase({ ...purchase, ...purchaseUpdate })
     setLines(savedLines)
     setEditing(false)
     setSavedMessage('Purchase updated.')
@@ -338,6 +359,7 @@ export default function PurchaseDetailPage() {
   if (!role || role === 'none') return null
   if (role !== 'bookkeeping' && role !== 'admin' && role !== 'purchasing') return <div className="p-8 text-sm text-ink-muted">Purchasing access is required.</div>
   if (loading) return <div className="p-8 text-sm text-ink-faint">Loading purchase...</div>
+  const orderStatusUrl = safeOrderStatusUrl(purchase?.order_status_url)
   if (!purchase) return <div className="p-8 text-sm text-ink-muted">{error || 'Purchase not found.'}</div>
 
   return <div className="max-w-4xl space-y-6 p-6">
@@ -382,6 +404,9 @@ export default function PurchaseDetailPage() {
           <Field label="Total"><input type="number" min="0" step="0.01" value={draft.total} onChange={event => updateDraft('total', event.target.value)} className={inputClass} /></Field>
           <Field label="Currency"><select value={draft.currency} onChange={event => updateDraft('currency', event.target.value as 'CAD' | 'USD')} className={inputClass}><option value="CAD">CAD</option><option value="USD">USD</option></select></Field>
           <Field label="Card last 4"><input inputMode="numeric" maxLength={4} value={draft.card_last4_snapshot} onChange={event => updateDraft('card_last4_snapshot', event.target.value.replace(/\D/g, '').slice(0, 4))} className={inputClass} /></Field>
+          <Field label="Order status URL" className="sm:col-span-2">
+            <input type="url" value={draft.order_status_url} onChange={event => updateDraft('order_status_url', event.target.value)} placeholder="https://" className={inputClass} />
+          </Field>
           <Field label="Notes" className="sm:col-span-2"><textarea value={draft.notes} onChange={event => updateDraft('notes', event.target.value)} className={`${inputClass} min-h-24 resize-y`} /></Field>
         </div>
       </section>
@@ -395,7 +420,7 @@ export default function PurchaseDetailPage() {
       </section>
       <div className="flex justify-end gap-3"><button type="button" onClick={() => { setEditing(false); setError(null) }} disabled={saving} className="rounded-lg border border-line px-4 py-2 text-sm text-ink-muted hover:bg-pill">Cancel</button><button type="button" onClick={saveChanges} disabled={saving} className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-ink/90 disabled:opacity-50">{saving ? 'Saving...' : 'Save changes'}</button></div>
     </> : <>
-      <section className="rounded-xl border border-line-soft bg-white p-5"><h2 className="mb-3 text-sm font-semibold">Purchase details</h2><dl className="grid gap-3 text-sm sm:grid-cols-2"><Detail label="Email description" value={purchase.description} /><Detail label="Expected delivery" value={purchase.expected_delivery_date} /><Detail label="Total" value={purchase.total == null ? null : `${purchase.currency} ${Number(purchase.total).toFixed(2)}`} />{purchase.notes && <div className="sm:col-span-2"><dt className="text-ink-muted">Notes</dt><dd className="mt-1 whitespace-pre-wrap text-ink">{purchase.notes}</dd></div>}</dl></section>
+      <section className="rounded-xl border border-line-soft bg-white p-5"><h2 className="mb-3 text-sm font-semibold">Purchase details</h2><dl className="grid gap-3 text-sm sm:grid-cols-2"><Detail label="Email description" value={purchase.description} /><Detail label="Expected delivery" value={purchase.expected_delivery_date} /><Detail label="Total" value={purchase.total == null ? null : `${purchase.currency} ${Number(purchase.total).toFixed(2)}`} />{orderStatusUrl && <div><dt className="text-ink-muted">Order status</dt><dd><a href={orderStatusUrl} target="_blank" rel="noopener noreferrer" className="text-signal-pos hover:underline">Open order status ↗</a></dd></div>}{purchase.notes && <div className="sm:col-span-2"><dt className="text-ink-muted">Notes</dt><dd className="mt-1 whitespace-pre-wrap text-ink">{purchase.notes}</dd></div>}</dl></section>
       <section className="overflow-hidden rounded-xl border border-line-soft bg-white"><h2 className="border-b border-line-soft px-5 py-4 text-sm font-semibold">Items</h2>{lines.length ? <ul className="divide-y divide-line-soft">{lines.map(line => <li key={line.id} className="flex justify-between gap-4 px-5 py-3 text-sm"><span>{line.raw_vendor_product_name}{line.vendor_sku && <span className="block text-xs text-ink-muted">SKU {line.vendor_sku}</span>}</span><span className="shrink-0 text-ink-muted">{line.quantity ?? '—'} · {line.line_subtotal == null ? '—' : `${purchase.currency} ${Number(line.line_subtotal).toFixed(2)}`}</span></li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-faint">No item lines.</p>}</section>
       <section className="overflow-hidden rounded-xl border border-line-soft bg-white"><h2 className="border-b border-line-soft px-5 py-4 text-sm font-semibold">Invoice and attachments</h2>{attachments.length ? <ul className="divide-y divide-line-soft">{attachments.map(file => <li key={file.id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm"><span>📎 {file.file_name}<span className="ml-2 text-xs text-ink-muted">{file.attachment_type}</span></span>{file.url ? <a href={file.url} target="_blank" rel="noreferrer" className="shrink-0 text-signal-pos underline">View file</a> : <span className="text-xs text-ink-faint">File unavailable</span>}</li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-faint">No invoice or attachments uploaded.</p>}</section>
       {attachments.some(isImageAttachment) && <section className="overflow-hidden rounded-xl border border-line-soft bg-white">

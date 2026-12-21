@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import Link from 'next/link'
 import { createClient } from '@supabase/supabase-js'
+import PurchaseItemPreview from './PurchaseItemPreview'
+import { isScreenshot, supportsDeliveryThumbnail } from '@/lib/loadDeliveryThumbnail'
+import { isOrderStatusLink, readOrderStatusUrl } from '@/lib/orderStatusUrl'
 import { useAuth } from '@/app/providers'
 import { sendGraphMail, sendPendingMailAfterRedirect } from '@/lib/graphMail'
 
@@ -40,6 +43,8 @@ type PurchaseRow = {
   location_id?: string | null
   payment_method_id?: string | null
   item_names: string[]
+  screenshot_paths: string[]
+  order_status_url: string | null
   search_text: string
 }
 
@@ -319,9 +324,9 @@ export default function PurchaseHistory() {
   }
 
   function handlePurchaseContextMenu(event: MouseEvent<HTMLTableRowElement>, row: PurchaseRow) {
-    if (!user?.id || (row.created_by_user_id !== user.id && !canMarkDelivered(row))) return
+    if (!row.order_status_url && (!user?.id || (row.created_by_user_id !== user.id && !canMarkDelivered(row)))) return
     event.preventDefault()
-    setContextMenu({ purchaseId: row.id, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 280)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 210)) })
+    setContextMenu({ purchaseId: row.id, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 280)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 245)) })
   }
 
   useEffect(() => {
@@ -417,8 +422,11 @@ export default function PurchaseHistory() {
         linesData = result.data as unknown as typeof linesData ?? []
         linesError = result.error
       }
+      const files = supabase.from('purchase_attachments').select('purchase_id,file_name,attachment_type,mime_type,storage_path')
+        .in('purchase_id', ids).order('created_at')
       const [attachmentsResult, emailAttemptsResult, requestOwnersResult, methodsResult, categoriesResult, locationsResult, itemsResult] = await Promise.all([
-        ids.length && role !== 'requester' ? supabase.from('purchase_attachments').select('purchase_id,file_name,attachment_type').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
+        ids.length ? (role === 'requester' ? files.or('mime_type.eq.text/uri-list,mime_type.like.image/*') : files)
+          : Promise.resolve({ data: [], error: null }),
         ids.length && role !== 'requester' ? supabase.from('purchase_email_attempts').select('purchase_id,status,accepted_at').in('purchase_id', ids) : Promise.resolve({ data: [], error: null }),
         requestIds.length ? supabase.from('purchase_requests').select('id,requested_by_email').in('id', requestIds) : Promise.resolve({ data: [], error: null }),
         role !== 'requester' ? supabase.from('payment_methods').select('id,label,notes') : Promise.resolve({ data: [], error: null }),
@@ -454,7 +462,20 @@ export default function PurchaseHistory() {
       }
 
       const attachmentsByPurchase = new Map<string, string[]>()
+      const screenshotsByPurchase = new Map<string, string[]>()
+      const orderLinksByPurchase = new Map<string, string>()
       for (const file of attachmentsResult.data ?? []) {
+        if (isOrderStatusLink(file, file.purchase_id)) {
+          const url = readOrderStatusUrl(file, file.purchase_id)
+          if (url) orderLinksByPurchase.set(file.purchase_id, url)
+          continue
+        }
+        if (isScreenshot(file)) {
+          const paths = screenshotsByPurchase.get(file.purchase_id) ?? []
+          paths.push(file.storage_path)
+          screenshotsByPurchase.set(file.purchase_id, paths)
+        }
+        if (role === 'requester') continue
         const values = attachmentsByPurchase.get(file.purchase_id) ?? []
         addSearchValue(values, file.file_name)
         addSearchValue(values, file.attachment_type)
@@ -470,7 +491,14 @@ export default function PurchaseHistory() {
         for (const value of [row.id, row.purchase_number, row.title, row.notes, row.company_id, row.vendor_name, row.order_date, row.expected_delivery_date, row.order_number, row.created_at, row.created_by_email, row.card_last4_snapshot, row.total, row.currency, row.purchase_request_id, row.shipping_location_text, row.description, row.subtotal, row.tax, row.shipping, row.status, row.category_id, row.location_id, row.payment_method_id]) addSearchValue(values, value)
         for (const id of [row.category_id, row.location_id, row.payment_method_id]) if (id) addSearchValue(values, labelsById.get(id))
         values.push(...(searchByPurchase.get(row.id) ?? []), ...(attachmentsByPurchase.get(row.id) ?? []))
-        return { ...row, requester_email: row.purchase_request_id ? requesterEmailByRequest.get(row.purchase_request_id) ?? null : null, item_names: namesByPurchase.get(row.id) ?? [], search_text: values.join(' ').toLocaleLowerCase() }
+        return {
+          ...row,
+          requester_email: row.purchase_request_id ? requesterEmailByRequest.get(row.purchase_request_id) ?? null : null,
+          item_names: namesByPurchase.get(row.id) ?? [],
+          screenshot_paths: screenshotsByPurchase.get(row.id) ?? [],
+          order_status_url: orderLinksByPurchase.get(row.id) ?? null,
+          search_text: values.join(' ').toLocaleLowerCase(),
+        }
       }) as PurchaseRow[])
       setLoading(false)
     }
@@ -556,12 +584,29 @@ export default function PurchaseHistory() {
                 const overdue = !!row.expected_delivery_date && row.expected_delivery_date < today
                 const canReceive = canMarkDelivered(row)
                 const cancelled = !!row.cancelled_at
-                return <tr key={row.id} title={row.notes || undefined} onContextMenu={event => handlePurchaseContextMenu(event, row)} className={`border-t border-line-soft ${cancelled ? 'bg-gray-50 text-gray-400' : ''}`}>
+                const title = row.title || (role === 'requester' ? 'Purchase' : row.purchase_number)
+                const hasThumbnail = row.screenshot_paths.length > 0 && supportsDeliveryThumbnail(row.vendor_name)
+                const itemContent = <>
+                  {role === 'requester'
+                    ? <span tabIndex={hasThumbnail ? 0 : undefined} className={`block truncate font-semibold ${cancelled ? 'text-gray-400' : 'text-ink'}`}>{title}</span>
+                    : <Link href={`/purchases/${row.id}`} title={row.notes || undefined} className={`block truncate font-semibold hover:underline ${cancelled ? 'text-gray-400 hover:text-gray-500' : 'text-ink'}`}>{title}</Link>}
+                  {row.item_names.length > 0 && <div className={`mt-1 truncate text-xs ${cancelled ? 'text-gray-400' : 'text-ink-muted'}`}>{row.item_names.join(', ')}</div>}
+                </>
+                const orderUrl = row.order_status_url
+                return <tr key={row.id}
+                  onContextMenu={event => handlePurchaseContextMenu(event, row)}
+                  onDoubleClick={event => {
+                    if (orderUrl && !(event.target instanceof Element && event.target.closest('a,button,input,select,textarea'))) {
+                      window.open(orderUrl, '_blank', 'noopener,noreferrer')
+                    }
+                  }}
+                  className={`border-t border-line-soft ${cancelled ? 'bg-gray-50 text-gray-400' : ''}`}>
                 <td className="whitespace-nowrap px-2 py-3 text-center">{row.company_id.toUpperCase()}</td>
-                <td className="px-2 py-3">{role === 'requester'
-                  ? <span className={`block truncate font-semibold ${cancelled ? 'text-gray-400' : 'text-ink'}`}>{row.title || 'Purchase'}</span>
-                  : <Link href={`/purchases/${row.id}`} title={row.notes || undefined} className={`block truncate font-semibold hover:underline ${cancelled ? 'text-gray-400 hover:text-gray-500' : 'text-ink'}`}>{row.title || row.purchase_number}</Link>}
-                  {row.item_names.length > 0 && <div className={`mt-1 truncate text-xs ${cancelled ? 'text-gray-400' : 'text-ink-muted'}`} title={row.item_names.join(', ')}>{row.item_names.join(', ')}</div>}
+                <td className="px-2 py-3">
+                  {hasThumbnail && row.vendor_name
+                    ? <PurchaseItemPreview name={title} client={supabase} paths={row.screenshot_paths} vendor={row.vendor_name}>{itemContent}</PurchaseItemPreview>
+                    : itemContent}
+                  {orderUrl && <a href={orderUrl} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-xs font-medium text-signal-pos hover:underline">Open order status ↗</a>}
                 </td>
                 <td className="break-words px-2 py-3">{row.vendor_name || '—'}</td>
                 <td className="whitespace-nowrap px-2 py-3">{row.order_date || '—'}</td><td className="whitespace-nowrap px-2 py-3">{row.expected_delivery_date || '—'}</td>
@@ -588,6 +633,9 @@ export default function PurchaseHistory() {
           if (!row) return null
           const isCreator = row.created_by_user_id === user?.id
           return <>
+            {row.order_status_url && <a href={row.order_status_url} target="_blank" rel="noopener noreferrer"
+              onClick={() => setContextMenu(null)}
+              className="block rounded-md px-2 py-2 text-sm font-medium text-ink hover:bg-pill">Open order status ↗</a>}
             {role !== 'requester' && isCreator && (reportedPurchaseIds.has(row.id)
               ? <span className="block px-2 py-2 text-sm text-ink-muted">Already reported to Bookkeeping</span>
               : notificationMarks[row.id]

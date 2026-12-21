@@ -10,6 +10,7 @@ import { sendGraphMail, sendPendingMailAfterRedirect } from '@/lib/graphMail'
 import { recognizeImageLocally } from '@/lib/localOcr'
 import { cambridgeWaterEmailParser } from '@/lib/purchaseParsers/cambridgeWaterEmail'
 import { parsePurchaseInput, type ParsedPurchaseSuggestion, type PurchaseParseInput } from '@/lib/purchaseCapture'
+import { safeOrderStatusUrl, saveOrderStatusLink } from '@/lib/orderStatusUrl'
 import type { Category, CompanyId, Location, PaymentMethod, PurchaseRequest } from '@/lib/types'
 
 const supabase = createClient(
@@ -141,6 +142,7 @@ export default function NewPurchasePage() {
   const [vendorName, setVendorName] = useState('')
   const [orderDate, setOrderDate] = useState('')
   const [orderNumber, setOrderNumber] = useState('')
+  const [orderStatusUrl, setOrderStatusUrl] = useState('')
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('')
   const [locationId, setLocationId] = useState('')
   const [shippingLocationText, setShippingLocationText] = useState('')
@@ -511,6 +513,12 @@ export default function NewPurchasePage() {
     setError(null)
     setSaved(null)
 
+    const statusUrl = safeOrderStatusUrl(orderStatusUrl)
+    if (orderStatusUrl.trim() && !statusUrl) {
+      setError('Enter an order status URL starting with https:// or http://.')
+      setSaving(false)
+      return
+    }
     const card = cardLast4.trim()
     if (card && !/^\d{4}$/.test(card)) {
       setError('Card last 4 must contain exactly four digits.')
@@ -574,6 +582,10 @@ export default function NewPurchasePage() {
     }
 
     const warnings: string[] = []
+    if (statusUrl) {
+      const { error: linkError } = await saveOrderStatusLink(supabase, purchase.id, user.id, statusUrl)
+      if (linkError) warnings.push(`Order status link: ${linkError.message}`)
+    }
     if (requestId) {
       const { error: requestError } = await supabase.from('purchase_requests').update({
         status: 'awaiting_bookkeeping',
@@ -774,6 +786,9 @@ export default function NewPurchasePage() {
           </Field>
           <Field label="Email Description" className="md:col-span-2">
             <input value={description} onChange={event => setDescription(event.target.value)} className={inputClass} placeholder="Office Supplies" />
+          </Field>
+          <Field label="Order status URL">
+            <input type="url" value={orderStatusUrl} onChange={event => setOrderStatusUrl(event.target.value)} placeholder="https://" className={inputClass} />
           </Field>
           <Field label="Purchase Title" className="md:col-span-2">
             <input value={purchaseTitle} onChange={event => setPurchaseTitle(event.target.value)} className={inputClass} placeholder="What should this purchase be called?" />
