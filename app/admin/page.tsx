@@ -7,6 +7,7 @@ import { useAuth, useLocale } from '@/app/providers'
 import { t, type Locale } from '@/lib/i18n'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
+import { isWarehousingRole, WAREHOUSING_ROLE_OPTIONS, type WarehousingRole } from '@/lib/warehousingRoles'
 
 const SECTIONS: { key: string; label: string }[] = [
   { key: 'hr', label: 'HR / Attendance' },
@@ -155,6 +156,11 @@ interface UserRow {
   email: string
   fullAccess: boolean
   sections: Set<string>
+  sectionsDirty: boolean
+  warehousingRole: WarehousingRole | null
+  savedWarehousingRole: WarehousingRole | null
+  inactive: boolean
+  saveError: string | null
   saving: boolean
   saved: boolean
 }
@@ -202,11 +208,17 @@ function UserAccessPanel() {
           throw new Error('Invalid user list row')
         }
         const allowed = Array.isArray(user.sections) ? user.sections : []
+        const role = isWarehousingRole(user.warehousing_role) ? user.warehousing_role : null
         next[user.user_id] = {
           user_id: user.user_id,
           email: user.email,
           fullAccess: SECTIONS.every(s => allowed.includes(s.key)),
           sections: new Set(allowed),
+          sectionsDirty: false,
+          warehousingRole: role,
+          savedWarehousingRole: role,
+          inactive: typeof user.status === 'string' && user.status !== 'active',
+          saveError: null,
           saving: false,
           saved: false,
         }
@@ -220,30 +232,43 @@ function UserAccessPanel() {
   }
 
   function updateRow(userId: string, patch: Partial<UserRow>) {
-    setRows(r => ({ ...r, [userId]: { ...r[userId], ...patch, saved: false } }))
+    setRows(r => ({ ...r, [userId]: { ...r[userId], saved: false, saveError: null, ...patch } }))
   }
 
   async function save(userId: string) {
     const row = rows[userId]
-    if (!row) return
+    if (!row || row.saving) return
+    const roleChanged = row.warehousingRole !== row.savedWarehousingRole
+    if (!row.sectionsDirty && !roleChanged) return
     updateRow(userId, { saving: true })
-    const sections = row.fullAccess ? SECTIONS.map(s => s.key) : Array.from(row.sections)
-    const { data: sessionData } = await supabase.auth.getSession()
-    const token = sessionData.session?.access_token
-    if (!token) {
-      updateRow(userId, { saving: false, saved: false })
-      return
-    }
 
-    const response = await fetch('/api/admin/users', {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ user_id: userId, sections }),
-    })
-    updateRow(userId, { saving: false, saved: response.ok })
+    try {
+      const { data: sessionData } = await supabase.auth.getSession()
+      const token = sessionData.session?.access_token
+      if (!token) throw new Error('Sign in before saving access changes.')
+
+      const response = await fetch('/api/admin/users', {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: userId,
+          ...(row.sectionsDirty && { sections: row.fullAccess ? SECTIONS.map(section => section.key) : Array.from(row.sections) }),
+          ...(roleChanged && { warehousing_role: row.warehousingRole }),
+        }),
+      })
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string; sections_saved?: boolean } | null
+        updateRow(userId, {
+          saving: false,
+          sectionsDirty: row.sectionsDirty && !body?.sections_saved,
+          saveError: body?.error ?? 'Could not save access changes.',
+        })
+        return
+      }
+      updateRow(userId, { saving: false, saved: true, sectionsDirty: false, savedWarehousingRole: row.warehousingRole })
+    } catch (error) {
+      updateRow(userId, { saving: false, saveError: error instanceof Error ? error.message : 'Could not save access changes.' })
+    }
   }
 
   if (loading) {
@@ -267,19 +292,19 @@ function UserAccessPanel() {
     <div className="bg-white rounded-xl shadow border border-gray-100 p-6">
       <h2 className="text-sm font-semibold text-gray-700 mb-0.5">User Access</h2>
       <p className="text-xs text-gray-400 mb-4">
-        Which top-level sections each logged-in account can see. A user with Full Access can reach everything.
+        Full Access covers Intranet sections. Assign a Warehousing role separately.
       </p>
 
       <div className="space-y-4">
         {Object.values(rows).map(row => (
-          <div key={row.email} className="border border-gray-100 rounded-lg p-4">
+          <div key={row.user_id} className="border border-gray-100 rounded-lg p-4">
             <div className="flex items-center justify-between mb-2">
               <span className="text-sm font-medium text-gray-800">{row.email}</span>
               <div className="flex items-center gap-3">
                 {row.saved && <span className="text-xs text-emerald-600">Saved ✓</span>}
                 <button
                   onClick={() => save(row.user_id)}
-                  disabled={row.saving}
+                  disabled={row.saving || (!row.sectionsDirty && row.warehousingRole === row.savedWarehousingRole)}
                   className="px-3 py-1 text-xs text-white bg-gray-900 rounded-lg hover:bg-gray-700 disabled:bg-gray-300 transition-colors"
                 >
                   {row.saving ? 'Saving…' : 'Save'}
@@ -291,7 +316,8 @@ function UserAccessPanel() {
               <input
                 type="checkbox"
                 checked={row.fullAccess}
-                onChange={e => updateRow(row.user_id, { fullAccess: e.target.checked })}
+                disabled={row.saving}
+                onChange={e => updateRow(row.user_id, { fullAccess: e.target.checked, sectionsDirty: true })}
                 className="w-4 h-4 accent-blue-600"
               />
               Full Access
@@ -304,11 +330,12 @@ function UserAccessPanel() {
                     <input
                       type="checkbox"
                       checked={row.sections.has(s.key)}
+                      disabled={row.saving}
                       onChange={e => {
                         const next = new Set(row.sections)
                         if (e.target.checked) next.add(s.key)
                         else next.delete(s.key)
-                        updateRow(row.user_id, { sections: next })
+                        updateRow(row.user_id, { sections: next, sectionsDirty: true })
                       }}
                       className="w-3.5 h-3.5 accent-blue-600"
                     />
@@ -317,6 +344,25 @@ function UserAccessPanel() {
                 ))}
               </div>
             )}
+            <label className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3 text-sm text-gray-700">
+              <span>Warehousing access</span>
+              <select
+                aria-label={`Warehousing access for ${row.email}`}
+                value={row.warehousingRole ?? ''}
+                disabled={row.saving || row.inactive}
+                onChange={event => {
+                  const value = event.target.value
+                  updateRow(row.user_id, { warehousingRole: isWarehousingRole(value) ? value : null })
+                }}
+                className="min-w-36 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-sm text-gray-800 disabled:opacity-60"
+              >
+                <option value="">No access</option>
+                {WAREHOUSING_ROLE_OPTIONS.map(option => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+            {row.saveError && <p role="alert" className="mt-2 text-xs text-red-600">{row.saveError}</p>}
           </div>
         ))}
       </div>
