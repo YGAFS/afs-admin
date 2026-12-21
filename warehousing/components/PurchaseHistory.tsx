@@ -229,7 +229,7 @@ export default function PurchaseHistory() {
   }
 
   async function cancelPurchase(row: PurchaseRow) {
-    if (!user?.id || !canCancelPurchases || row.cancelled_at) return
+    if (!user?.id || !canCancelPurchases || row.created_by_user_id !== user.id || row.cancelled_at || row.delivery_completed_at) return
     const title = row.title || row.vendor_name || 'this purchase'
     if (!window.confirm(`Has “${title}” and its payment already been cancelled outside this app? Confirming records the cancellation here; it will not contact the vendor or reverse the card charge.`)) return
 
@@ -237,12 +237,18 @@ export default function PurchaseHistory() {
     setActionMessage(null)
     const cancelledAt = new Date().toISOString()
     try {
-      const { error } = await supabase.from('purchases').update({
+      const { data, error } = await supabase.from('purchases').update({
         cancelled_at: cancelledAt,
         cancelled_by_user_id: user.id,
       }).eq('id', row.id)
+        .eq('created_by_user_id', user.id)
+        .is('cancelled_at', null)
+        .is('delivery_completed_at', null)
+        .select('id').maybeSingle()
       if (error) {
         setActionMessage(`Could not mark the purchase as cancelled: ${error.message}`)
+      } else if (!data) {
+        setActionMessage('Purchase could not be cancelled. Refresh the history to check its current status.')
       } else {
         setRows(current => current.map(item => item.id === row.id ? { ...item, cancelled_at: cancelledAt, cancelled_by_user_id: user.id } : item))
         setActionMessage('Purchase and payment cancellation recorded.')
@@ -609,7 +615,7 @@ export default function PurchaseHistory() {
                   {row.cancelled_at && <span title={`Cancellation recorded ${new Date(row.cancelled_at).toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700">Cancelled</span>}
                   {!row.cancelled_at && row.delivery_completed_at && <span title={`Delivery completed ${new Date(row.delivery_completed_at).toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Delivered</span>}
                   {!row.cancelled_at && !row.delivery_completed_at && row.expected_delivery_date && <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${overdue ? 'bg-red-50 text-red-700' : 'bg-blue-50 text-blue-700'}`}>{overdue ? 'Overdue' : 'In transit'}</span>}
-                  {canCancelPurchases && !row.cancelled_at && !row.delivery_completed_at && <button type="button" onClick={() => void cancelPurchase(row)} disabled={cancellingPurchaseId === row.id} title="Record purchase and payment cancellation" aria-label={`Mark ${row.title || row.purchase_number} as cancelled`} className="whitespace-nowrap rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-wait disabled:opacity-50">{cancellingPurchaseId === row.id ? 'Saving…' : 'Cancel'}</button>}
+                  {canCancelPurchases && isCreator && !row.cancelled_at && !row.delivery_completed_at && <button type="button" onClick={() => void cancelPurchase(row)} disabled={cancellingPurchaseId === row.id} title="Record purchase and payment cancellation" aria-label={`Mark ${row.title || row.purchase_number} as cancelled`} className="whitespace-nowrap rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-wait disabled:opacity-50">{cancellingPurchaseId === row.id ? 'Saving…' : 'Cancel'}</button>}
                   {canReceive && !row.cancelled_at && !row.delivery_completed_at && <button type="button" onClick={() => void markDelivered(row)} disabled={completingDeliveryId === row.id} title="Mark delivery complete" aria-label={`Mark ${row.title || row.purchase_number} as delivered`} className="whitespace-nowrap rounded-md border border-emerald-200 px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-50">{completingDeliveryId === row.id ? 'Saving…' : 'Mark delivered'}</button>}
                   {role !== 'requester' && (alreadyReported || (isCreator && mark)) ? <span title={alreadyReported ? 'Bookkeeper report email is recorded in the shared purchase history.' : mark?.manually ? 'Marked sent manually' : `Sent ${new Date(mark?.sentAt ?? '').toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Reported</span>
                     : role !== 'requester' && isCreator && !row.cancelled_at && <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>}

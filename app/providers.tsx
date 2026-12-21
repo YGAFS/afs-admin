@@ -6,8 +6,9 @@ import { getMsal } from '@/lib/msal'
 import type { User } from '@supabase/supabase-js'
 import type { Locale } from '@/lib/i18n'
 import { supabase } from '@/lib/supabase'
+import { INTRANET_SECTIONS } from '@/warehousing/lib/intranetSections'
 
-const ROOT_SECTION_KEYS = ['hr', 'utilities', 'licenses', 'assets', 'supplies', 'admin'] as const
+const ROOT_SECTION_KEYS = INTRANET_SECTIONS.map(section => section.key)
 const ADMIN_EMAILS = ['admin@afstransco.com']
 const WAREHOUSING_ROLES = new Set(['requester', 'purchasing', 'operations', 'bookkeeping', 'admin'])
 

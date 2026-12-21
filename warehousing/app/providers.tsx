@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { User } from '@supabase/supabase-js'
 import { getMsal } from '@/lib/msal'
+import { loadIntranetSections } from '@/lib/loadIntranetSections'
 import { ADMIN_EMAILS, DEFAULT_UI_LANGUAGE, type UiLanguage } from '@/lib/i18n'
 
 export type Role = 'requester' | 'purchasing' | 'operations' | 'bookkeeping' | 'admin'
@@ -26,6 +27,7 @@ type AuthCtx = {
   locale: UiLanguage
   canManageLocale: boolean
   isSuperAdmin: boolean
+  intranetSections: string[]
   setLocale: (locale: UiLanguage) => Promise<boolean>
 }
 
@@ -36,6 +38,7 @@ const AuthContext = createContext<AuthCtx>({
   locale: DEFAULT_UI_LANGUAGE,
   canManageLocale: false,
   isSuperAdmin: false,
+  intranetSections: [],
   setLocale: async () => false,
 })
 
@@ -47,6 +50,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const [roleLoading, setRoleLoading] = useState(true)
   const [role, setRole] = useState<Role | 'none' | null>(null)
   const [isSuperAdmin, setIsSuperAdmin] = useState(false)
+  const [intranetSections, setIntranetSections] = useState<string[]>([])
   const [locale, setLocaleState] = useState<UiLanguage>(DEFAULT_UI_LANGUAGE)
   const [settingsLoading, setSettingsLoading] = useState(true)
 
@@ -73,6 +77,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (loading) return
+    setIntranetSections([])
     if (!userId) {
       setRole('none')
       setIsSuperAdmin(false)
@@ -81,27 +86,44 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       setSettingsLoading(false)
       return
     }
+
+    let active = true
     setRoleLoading(true)
     setRole('none')
     setIsSuperAdmin(false)
-    async function loadAuthorization() {
+
+    async function loadAuthorization(id: string, email: string) {
       const sb = getSupabase()
-      const { data: profile, error: profileError } = await sb.from('user_profiles').select('status,authz_migrated_at').eq('user_id', userId).maybeSingle()
-      if (profileError || (profile && profile.status !== 'active')) return
-      if (profile?.authz_migrated_at) {
-        const { data: globalRole, error: globalError } = await sb.from('user_global_roles').select('role').eq('user_id', userId).eq('role', 'super_admin').maybeSingle()
-        if (globalError) return
-        setIsSuperAdmin(!!globalRole)
-        const { data: appRole, error: appError } = await sb.from('app_user_roles').select('role').eq('user_id', userId).eq('app_key', 'warehousing').maybeSingle()
-        if (!appError && appRole && ['requester', 'purchasing', 'operations', 'bookkeeping', 'admin'].includes(appRole.role)) setRole(appRole.role as Role)
-        return
+      const { data: profile, error: profileError } = await sb.from('user_profiles')
+        .select('status,authz_migrated_at').eq('user_id', id).maybeSingle()
+      if (!active || profileError || (profile && profile.status !== 'active')) return
+
+      const migrated = Boolean(profile?.authz_migrated_at)
+      let superAdmin = ADMIN_EMAILS.includes(email)
+      if (migrated) {
+        const { data: globalRole, error } = await sb.from('user_global_roles').select('role')
+          .eq('user_id', id).eq('role', 'super_admin').maybeSingle()
+        if (!active || error) return
+        superAdmin = !!globalRole
       }
-      const normalizedEmail = userEmail?.trim().toLowerCase() ?? ''
-      setIsSuperAdmin(ADMIN_EMAILS.includes(normalizedEmail))
-      const { data: legacy, error: legacyError } = await sb.from('app_access').select('role').eq('email', normalizedEmail).eq('app', 'warehousing').maybeSingle()
-      if (!legacyError && legacy && ['requester', 'purchasing', 'operations', 'bookkeeping', 'admin'].includes(legacy.role)) setRole(legacy.role as Role)
+
+      const roleQuery = migrated
+        ? sb.from('app_user_roles').select('role').eq('user_id', id).eq('app_key', 'warehousing')
+        : sb.from('app_access').select('role').eq('email', email).eq('app', 'warehousing')
+      const [{ data: appRole, error: appError }, sections] = await Promise.all([
+        roleQuery.maybeSingle(),
+        loadIntranetSections(sb, id, email, migrated, superAdmin).catch(() => []),
+      ])
+      if (!active) return
+      setIsSuperAdmin(superAdmin)
+      setIntranetSections(sections)
+      if (!appError && appRole && ['requester', 'purchasing', 'operations', 'bookkeeping', 'admin'].includes(appRole.role)) {
+        setRole(appRole.role as Role)
+      }
     }
-    loadAuthorization().finally(() => setRoleLoading(false))
+    void loadAuthorization(userId, userEmail?.trim().toLowerCase() ?? '')
+      .finally(() => { if (active) setRoleLoading(false) })
+    return () => { active = false }
   }, [userId, userEmail, loading])
 
   useEffect(() => {
@@ -132,7 +154,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const canManageLocale = !!userId && isSuperAdmin
 
   return (
-    <AuthContext.Provider value={{ user, loading: loading || roleLoading || settingsLoading, role, locale, canManageLocale, isSuperAdmin, setLocale }}>
+    <AuthContext.Provider value={{ user, loading: loading || roleLoading || settingsLoading, role, locale, canManageLocale, isSuperAdmin, intranetSections, setLocale }}>
       {children}
     </AuthContext.Provider>
   )

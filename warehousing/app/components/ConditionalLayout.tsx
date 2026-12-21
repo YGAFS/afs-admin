@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import Shell from './Shell'
+import WarehouseAccountMenu from './WarehouseAccountMenu'
 import Providers, { useAuth } from '../providers'
 
 export default function ConditionalLayout({ children }: { children: React.ReactNode }) {
@@ -62,8 +63,9 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   // `Role` for the render below without an unsafe cast.
   if (role === 'none' || role === null) {
     return (
-      <div className="flex-1 flex items-center justify-center p-6">
-        <div className="max-w-sm text-center space-y-2">
+      <div className="flex flex-1 flex-col">
+        <header className="flex justify-end px-6 py-3"><WarehouseAccountMenu /></header>
+        <div className="m-auto max-w-sm space-y-2 p-6 text-center">
           <div className="text-ink font-semibold">You do not have access yet</div>
           <p className="text-sm text-ink-muted">
             You need access to AFS Warehousing. Contact an administrator.
@@ -77,7 +79,12 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   return (
     <>
       <Shell role={role} />
-      <main className="flex-1 overflow-auto">{children}</main>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex shrink-0 justify-end border-b border-line-soft bg-white px-6 py-3">
+          <WarehouseAccountMenu />
+        </header>
+        <main className="flex-1 overflow-auto">{children}</main>
+      </div>
     </>
   )
 }
