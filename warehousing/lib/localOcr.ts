@@ -1,10 +1,18 @@
 import type { Bbox, LoggerMessage, Page, Worker } from 'tesseract.js'
 import { amazonSellerLabel, extractAmazonDeliveryDate, isAmazonOrder } from './purchaseParsers/amazon'
 import { cambridgeWaterEmailParser } from './purchaseParsers/cambridgeWaterEmail'
+import { screenshotProductBounds } from './deliveryThumbnail'
 import { reflowUlineScreenshot } from './ulineOcr'
 
 let workerPromise: Promise<Worker> | null = null
+let ocrQueue = Promise.resolve()
 let progressListener: ((progress: number, status: string) => void) | undefined
+
+function enqueueOcr<T>(run: () => Promise<T>) {
+  const result = ocrQueue.then(run)
+  ocrQueue = result.then(() => {}, () => {})
+  return result
+}
 
 function getWorker() {
   if (!workerPromise) {
@@ -276,7 +284,11 @@ async function readAmazonOrderColumns(file: File, worker: Worker, page: Page) {
 }
 
 /** Runs entirely in the browser. The image is never uploaded to an OCR API. */
-export async function recognizeImageLocally(file: File, onProgress?: (progress: number, status: string) => void) {
+export function recognizeImageLocally(file: File, onProgress?: (progress: number, status: string) => void) {
+  return enqueueOcr(() => readImageLocally(file, onProgress))
+}
+
+async function readImageLocally(file: File, onProgress?: (progress: number, status: string) => void) {
   progressListener = onProgress
   try {
     const worker = await getWorker()
@@ -319,4 +331,62 @@ export async function recognizeImageLocally(file: File, onProgress?: (progress: 
   } finally {
     progressListener = undefined
   }
+}
+
+/** Crops the product column from an existing screenshot without uploading a new file. */
+export function cropDeliveryThumbnail(image: Blob, vendor: string, signal: AbortSignal) {
+  return enqueueOcr(async () => {
+    if (signal.aborted) return null
+    const worker = await getWorker()
+    const { data } = await worker.recognize(image, {}, { blocks: true })
+    const bounds = screenshotProductBounds(data, vendor)
+    if (!bounds || signal.aborted) return null
+
+    const bitmap = await createImageBitmap(image)
+    try {
+      const width = Math.min(bitmap.width, bounds.x1) - bounds.x0
+      const height = Math.min(bitmap.height, bounds.y1) - bounds.y0
+      if (width <= 0 || height <= 0) return null
+
+      const canvas = document.createElement('canvas')
+      const scale = 128 / Math.max(width, height)
+      canvas.width = Math.max(1, Math.round(width * scale))
+      canvas.height = Math.max(1, Math.round(height * scale))
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      if (!context) return null
+      context.fillStyle = 'white'
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      context.drawImage(bitmap, bounds.x0, bounds.y0, width, height, 0, 0, canvas.width, canvas.height)
+
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+      const rows = Array<number>(canvas.height).fill(0)
+      const columns = Array<number>(canvas.width).fill(0)
+      let darkPixels = 0
+      for (let y = 0; y < canvas.height; y += 1) {
+        for (let x = 0; x < canvas.width; x += 1) {
+          const index = (y * canvas.width + x) * 4
+          if (Math.min(pixels[index], pixels[index + 1], pixels[index + 2]) >= 210) continue
+          rows[y] += 1
+          columns[x] += 1
+          darkPixels += 1
+        }
+      }
+      if (darkPixels < canvas.width * canvas.height * 0.025) return null
+
+      const occupied = (count: number) => count >= 4
+      const padding = 5
+      const left = Math.max(0, columns.findIndex(occupied) - padding)
+      const top = Math.max(0, rows.findIndex(occupied) - padding)
+      const right = Math.min(canvas.width, columns.findLastIndex(occupied) + padding + 1)
+      const bottom = Math.min(canvas.height, rows.findLastIndex(occupied) + padding + 1)
+      if (right <= left || bottom <= top) return null
+      const product = context.getImageData(left, top, right - left, bottom - top)
+      canvas.width = product.width
+      canvas.height = product.height
+      context.putImageData(product, 0, 0)
+      return await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+    } finally {
+      bitmap.close()
+    }
+  })
 }

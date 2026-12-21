@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { useAuth } from '@/app/providers'
 import { Panel, RequestTable, type RequestRow } from './PurchaseViews'
@@ -10,8 +10,9 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://lo
 
 type Purchase = {
   id: string
-  purchase_number: string
   title: string | null
+  vendor_name: string | null
+  location_id: string | null
   company_id: string
   created_at: string
   order_date: string | null
@@ -36,7 +37,58 @@ type Request = {
 }
 
 type DeliveryLine = { purchase_id: string; raw_vendor_product_name: string }
+type Screenshot = { purchase_id: string; storage_path: string; mime_type: string | null; file_name: string }
 type Location = { id: string; name: string }
+
+function DeliveryThumbnail({ paths, vendor }: { paths: string[]; vendor: string }) {
+  const frame = useRef<HTMLSpanElement>(null)
+  const [visible, setVisible] = useState(false)
+  const [url, setUrl] = useState<string | null>()
+
+  useEffect(() => {
+    if (!frame.current || visible) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setVisible(true)
+    }, { rootMargin: '120px' })
+    observer.observe(frame.current)
+    return () => observer.disconnect()
+  }, [visible])
+
+  useEffect(() => {
+    if (!visible) return
+    const controller = new AbortController()
+    let objectUrl: string | null = null
+    async function load() {
+      const { cropDeliveryThumbnail } = await import('@/lib/localOcr')
+      for (const path of paths) {
+        if (controller.signal.aborted) return
+        const { data } = await supabase.storage.from('purchase-attachments')
+          .download(path, {}, { signal: controller.signal })
+        if (!data || controller.signal.aborted) continue
+        const thumbnail = await cropDeliveryThumbnail(data, vendor, controller.signal).catch(() => null)
+        if (!thumbnail || controller.signal.aborted) continue
+        objectUrl = URL.createObjectURL(thumbnail)
+        setUrl(objectUrl)
+        return
+      }
+      if (!controller.signal.aborted) setUrl(null)
+    }
+    void load().catch(() => { if (!controller.signal.aborted) setUrl(null) })
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [paths, vendor, visible])
+
+  if (url === null) return null
+  return <span ref={frame} className={styles.deliveryThumbnail} aria-hidden="true">
+    {url && <img src={url} alt="" />}
+  </span>
+}
 
 function dateOnly(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -68,18 +120,20 @@ export default function LiveOverview({ requestLink }: { requestLink: React.React
   const [purchases, setPurchases] = useState<Purchase[]>([])
   const [requests, setRequests] = useState<Request[]>([])
   const [lines, setLines] = useState<DeliveryLine[]>([])
+  const [screenshots, setScreenshots] = useState<Screenshot[]>([])
   const [locations, setLocations] = useState<Location[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!role) return
+    if (!role || role === 'none') return
     let active = true
     async function load() {
       setLoading(true)
       setError(null)
+      setScreenshots([])
       const [purchaseResult, requestResult, locationResult] = await Promise.all([
-        supabase.from('purchases').select('id,purchase_number,title,company_id,created_at,order_date,expected_delivery_date,shipping_location_text,purchase_request_id,cancelled_at,delivery_completed_at').order('expected_delivery_date'),
+        supabase.from('purchases').select('id,title,vendor_name,location_id,company_id,created_at,order_date,expected_delivery_date,shipping_location_text,purchase_request_id,cancelled_at,delivery_completed_at').order('expected_delivery_date'),
         supabase.from('purchase_requests').select('id,request_number,company_id,requested_by_email,status,item_name,quantity,unit_type,needed_by_date,delivery_location_id').order('created_at', { ascending: false }),
         supabase.from('utility_locations').select('id,name'),
       ])
@@ -92,8 +146,20 @@ export default function LiveOverview({ requestLink }: { requestLink: React.React
       }
       const purchaseRows = (purchaseResult.data ?? []) as Purchase[]
       const requestRows = (requestResult.data ?? []) as Request[]
-      const activeDeliveries = purchaseRows.filter(purchase => purchase.expected_delivery_date && !purchase.cancelled_at && !purchase.delivery_completed_at)
+      const visibleRequestIds = new Set(requestRows
+        .filter(request => request.requested_by_email.toLowerCase() === user?.email?.toLowerCase())
+        .map(request => request.id))
+      const activeDeliveries = purchaseRows.filter(purchase => purchase.expected_delivery_date
+        && !purchase.cancelled_at && !purchase.delivery_completed_at
+        && (role !== 'requester' || visibleRequestIds.has(purchase.purchase_request_id ?? '')))
       const purchaseIds = activeDeliveries.map(purchase => purchase.id)
+      const screenshotIds = activeDeliveries.filter(purchase => /\b(?:amazon|costco|uline)\b/i.test(purchase.vendor_name ?? ''))
+        .map(purchase => purchase.id)
+      if (screenshotIds.length) {
+        void supabase.from('purchase_attachments').select('purchase_id,storage_path,mime_type,file_name')
+          .in('purchase_id', screenshotIds).order('created_at')
+          .then(({ data }) => { if (active) setScreenshots(data ?? []) })
+      }
       const lineResult = purchaseIds.length
         ? await supabase.from('purchase_lines').select('purchase_id,raw_vendor_product_name').in('purchase_id', purchaseIds)
         : { data: [], error: null }
@@ -111,7 +177,7 @@ export default function LiveOverview({ requestLink }: { requestLink: React.React
     }
     void load()
     return () => { active = false }
-  }, [role])
+  }, [role, user?.email])
 
   const today = dateOnly(new Date())
   const isAdmin = role === 'admin'
@@ -130,13 +196,34 @@ export default function LiveOverview({ requestLink }: { requestLink: React.React
   const overdue = deliveries.filter(purchase => (purchase.expected_delivery_date ?? '') < today)
   const inTransit = deliveries.length - overdue.length
   const locationNameById = new Map(locations.map(location => [location.id, location.name]))
-  const namesByPurchase = new Map<string, string[]>()
+  const firstProductByPurchase = new Map<string, string>()
   for (const line of lines) {
-    const names = namesByPurchase.get(line.purchase_id) ?? []
-    if (line.raw_vendor_product_name.trim()) names.push(line.raw_vendor_product_name.trim())
-    namesByPurchase.set(line.purchase_id, names)
+    if (line.raw_vendor_product_name.trim() && !firstProductByPurchase.has(line.purchase_id)) {
+      firstProductByPurchase.set(line.purchase_id, line.raw_vendor_product_name.trim())
+    }
   }
-  const locationByRequest = new Map(myRequests.map(request => [request.id, request.delivery_location_id ? locationNameById.get(request.delivery_location_id) : null]))
+  const pathsByPurchase = useMemo(() => {
+    const paths = new Map<string, string[]>()
+    for (const file of screenshots) {
+      if (!file.mime_type?.startsWith('image/') && !/\.(?:png|jpe?g|webp|bmp)$/i.test(file.file_name)) continue
+      const existing = paths.get(file.purchase_id) ?? []
+      existing.push(file.storage_path)
+      paths.set(file.purchase_id, existing)
+    }
+    return paths
+  }, [screenshots])
+  const requestById = new Map(myRequests.map(request => [request.id, request]))
+  function deliveryTitle(purchase: Purchase) {
+    return purchase.title?.trim() || firstProductByPurchase.get(purchase.id)
+      || requestById.get(purchase.purchase_request_id ?? '')?.item_name.trim() || 'Purchase'
+  }
+  function deliveryDetails(purchase: Purchase) {
+    const request = requestById.get(purchase.purchase_request_id ?? '')
+    const location = locationNameById.get(purchase.location_id ?? '') || purchase.shipping_location_text?.trim()
+      || locationNameById.get(request?.delivery_location_id ?? '')
+    return [purchase.company_id.toUpperCase(), location || 'Location not set', purchase.vendor_name?.trim() || 'Vendor not set']
+      .join(' / ')
+  }
   const requestRows: RequestRow[] = openRequests.map(request => ({
     id: request.request_number,
     item: request.item_name,
@@ -170,25 +257,40 @@ export default function LiveOverview({ requestLink }: { requestLink: React.React
       <Panel title={isRequester ? 'My incoming deliveries' : 'Incoming deliveries'}>
         {deliveries.length ? <ul className={styles.deliveryList}>{deliveries.map(purchase => {
           const progress = deliveryProgress(purchase, today)
-          const productNames = namesByPurchase.get(purchase.id) ?? []
-          const itemName = productNames.length ? productNames.join(', ') : purchase.title || purchase.purchase_number
-          const location = purchase.shipping_location_text || (purchase.purchase_request_id ? locationByRequest.get(purchase.purchase_request_id) : null)
+          const title = deliveryTitle(purchase)
+          const paths = pathsByPurchase.get(purchase.id)
           return <li key={purchase.id}>
             <div className={styles.deliveryHead}>
-              <div><strong>{itemName}</strong><small>{purchase.purchase_number} · {purchase.company_id.toUpperCase()}{location ? ` · ${location}` : ''}</small></div>
+              {paths && purchase.vendor_name && <DeliveryThumbnail paths={paths} vendor={purchase.vendor_name} />}
+              <div className={styles.deliveryIdentity}>
+                <strong title={title}>{title}</strong>
+                <small>{deliveryDetails(purchase)}</small>
+              </div>
               <span className={progress.overdue ? styles.deliveryOverdue : styles.deliveryTransit}>{progress.overdue ? 'Overdue' : 'In transit'}</span>
             </div>
             <div className={styles.timeline} role="img" aria-label={`Delivery timeline from ${progress.start} to ${purchase.expected_delivery_date}, ${progress.percent}% elapsed`}>
               <div className={`${styles.timelineFill} ${progress.overdue ? styles.timelineLate : ''}`} style={{ width: `${progress.percent}%` }} />
               <span className={styles.timelineToday} style={{ left: `${progress.percent}%` }} />
             </div>
-            <div className={styles.timelineLabels}><span>Ordered {progress.start}</span><span>Today {today}</span><span>Expected {purchase.expected_delivery_date}</span></div>
+            <dl className={styles.timelineLabels}>
+              {[
+                { label: 'Ordered', date: progress.start },
+                { label: 'Today', date: today },
+                { label: 'Expected', date: purchase.expected_delivery_date },
+              ].map(({ label, date }) => <div key={label}>
+                <dt>{label}</dt><dd><time dateTime={date ?? undefined}>{date}</time></dd>
+              </div>)}
+            </dl>
           </li>
         })}</ul> : <p className={styles.empty}>No deliveries are currently in transit.</p>}
       </Panel>
       <Panel title="Delivery alerts">
         {overdue.length ? <ul className={styles.alerts}>{overdue.map(purchase => (
-          <li key={purchase.id}><strong>{(namesByPurchase.get(purchase.id) ?? []).join(', ') || purchase.title || purchase.purchase_number}</strong><span>{purchase.company_id.toUpperCase()} · Expected {purchase.expected_delivery_date}</span><small>{purchase.purchase_number} · Delivery not marked complete</small></li>
+          <li key={purchase.id}>
+            <strong>{deliveryTitle(purchase)}</strong>
+            <small>{deliveryDetails(purchase)}</small>
+            <span>Expected {purchase.expected_delivery_date}</span>
+          </li>
         ))}</ul> : <p className={styles.empty}>No overdue deliveries.</p>}
       </Panel>
     </div>
