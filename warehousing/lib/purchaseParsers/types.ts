@@ -29,6 +29,7 @@ export type PurchaseParseInput = {
   html?: string
   text?: string
   ocrText?: string
+  referenceDate?: Date
 }
 
 export interface PurchaseParser {

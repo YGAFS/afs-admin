@@ -6,6 +6,14 @@ const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
 }
 
+const amazonOrderPattern = /\border\s*(?:number|#|no\.?)\s*[:.]?\s*(\d{3})\s*[-\u2010-\u2014\u2212]\s*(\d{7})\s*[-\u2010-\u2014\u2212]\s*(\d{7})\b/i
+
+export function isAmazonOrder(text: string) {
+  return /\bamazon\b/i.test(text) || amazonOrderPattern.test(text)
+    || (/\byour orders\b/i.test(text) && /\border details\b/i.test(text)
+      && /\b(?:ask a product-related question|return or replace items)\b/i.test(text))
+}
+
 function amount(value: string | undefined, ocrMode = false) {
   if (!value) return undefined
   const normalized = value.replace(/,/g, '').replace(/[Oo]/g, '0')
@@ -47,18 +55,38 @@ function isoDateWithFallbackYear(value: string | undefined, fallbackYear: number
   return undefined
 }
 
-function extractDeliveredDate(text: string, fallbackYear: number) {
+const deliveryMarker = /\b(?:delivered|delivery date|arrived|received|arriving|arrives?|(?:estimated|expected) delivery(?: date)?)\b/i
+const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+const relativeOffsets = new Map([['yesterday', -1], ['today', 0], ['tomorrow', 1], ['day after tomorrow', 2]])
+
+function relativeDeliveryDate(value: string, reference: Date) {
+  const namedDay = value.match(/^(?:(?:the\s+)?(day after tomorrow)|([a-z]+))\b/i)
+  const label = (namedDay?.[1] ?? namedDay?.[2])?.toLowerCase()
+  if (!label) return undefined
+  const weekday = weekdays.indexOf(label)
+  const offset = weekday >= 0 ? (weekday - reference.getDay() + 7) % 7 : relativeOffsets.get(label)
+  if (offset == null) return undefined
+
+  const date = new Date(reference)
+  date.setDate(date.getDate() + offset)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+export function extractAmazonDeliveryDate(text: string, reference: Date, fallbackYear = reference.getFullYear()) {
   const rows = text.split(/\n+/).map(row => row.trim()).filter(Boolean)
-  const dateSource = '(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\\s*)?(?:[A-Za-z]+\\s+\\d{1,2}(?:,?\\s+\\d{4})?|\\d{1,2}\\s+[A-Za-z]+(?:\\s+\\d{4})?|\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|\\d{4}-\\d{2}-\\d{2})'
-  for (let index = 0; index < rows.length; index += 1) {
-    const marker = rows[index].match(/\b(delivered|delivery date|arrived|received)\b/i)
-    if (!marker || marker.index == null) continue
-    const afterMarker = rows[index].slice(marker.index + marker[0].length)
-    const sameLine = afterMarker.match(new RegExp(`^\\s*(?:on\\s+)?(${dateSource})`, 'i'))
-    if (sameLine) return isoDateWithFallbackYear(sameLine[1], fallbackYear)
-    const nextLine = rows[index + 1] ?? ''
-    const nextDate = nextLine.match(new RegExp(`^(?:on\\s+)?(${dateSource})`, 'i'))
-    if (nextDate) return isoDateWithFallbackYear(nextDate[1], fallbackYear)
+  const absoluteDate = /^(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+)?(?:\d{4}-\d{2}-\d{2}|[A-Za-z]+\s+\d{1,2}(?:,?\s+\d{4})?|\d{1,2}\s+[A-Za-z]+(?:\s+\d{4})?|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)\b/i
+  for (const [index, row] of rows.entries()) {
+    const marker = row.match(deliveryMarker)
+    if (marker?.index == null) continue
+    const prefix = row.slice(0, marker.index)
+    if (/\b(?:not|no longer|originally)\s*$/i.test(prefix)) continue
+    const afterMarker = row.slice(marker.index + marker[0].length).replace(/^\s*[:–—-]?\s*/, '')
+    const delivery = (afterMarker || rows[index + 1] || '')
+      .replace(/^(?:on|by)\s+/i, '')
+      .replace(/^\d{1,2}(?::\d{2})?\s*(?:am|pm)\s+/i, '')
+    const explicit = isoDateWithFallbackYear(delivery.match(absoluteDate)?.[0], fallbackYear)
+    const relative = relativeDeliveryDate(delivery, reference)
+    if (explicit || relative) return explicit ?? relative
   }
   return undefined
 }
@@ -266,18 +294,19 @@ export const amazonParser: PurchaseParser = {
     const value = `${input.html ?? ''}\n${input.text ?? ''}\n${input.ocrText ?? ''}`.toLowerCase()
     const hasOrderNumber = /order\s*(?:number|#)\s*[:#-]?\s*[a-z0-9-]{6,}/i.test(value)
     const hasInvoiceLines = /\bsku\s*:/i.test(value) || /grand\s*total/i.test(value)
-    return value.includes('amazon') || /order\s+(?:number|#).*\d{3}\s*-\s*\d{7}\s*-\s*\d{7}/i.test(value) || /your invoice[\s\S]*?for order/i.test(value) || /invoice\s*#.*order\s*#/i.test(value) || hasOrderNumber && hasInvoiceLines
+    return isAmazonOrder(value) || /your invoice[\s\S]*?for order/i.test(value) || /invoice\s*#.*order\s*#/i.test(value) || hasOrderNumber && hasInvoiceLines
   },
   parse(input): ParsedPurchaseSuggestion {
     const { text, htmlLines } = source(input)
-    const genericInvoice = !/\bamazon\b/i.test(text)
+    const genericInvoice = !isAmazonOrder(text) && !/\bamazon\.[a-z]{2,3}\b/i.test(input.html ?? '')
     const ocrMode = !!input.ocrText && !input.text && !input.html
     const subtotal = labeledAmount(text, [/item\(s\) subtotal/, /items? subtotal/, /subtotal/], ocrMode)
     const parsedLines = textLines(text, subtotal, ocrMode)
     const dateMatch = text.match(/(?:order placed|order date|purchased on|invoice date)\s*:?[ \t]*([A-Za-z]+\s+\d{1,2}\s*,?\s*\d{4}|\d{1,2}[\/-]\d{1,2}[\/-]\d{4}|\d{4}-\d{2}-\d{2})/i)
     const orderDate = isoDate(dateMatch?.[1])
-    const expectedDeliveryDate = extractDeliveredDate(text, Number(orderDate?.slice(0, 4)) || new Date().getFullYear())
-    const amazonOrder = text.match(/(?:order number|order #|order no\.?)\s*:?[ \t]*(\d{3})\s*[-—]\s*(\d{7})\s*[-—]\s*(\d{7})/i)
+    const reference = input.referenceDate ?? new Date()
+    const expectedDeliveryDate = extractAmazonDeliveryDate(text, reference, Number(orderDate?.slice(0, 4)) || reference.getFullYear())
+    const amazonOrder = text.match(amazonOrderPattern)
     const genericOrder = text.match(/(?:order number|order #|order no\.?|confirmation #)\s*:?[ \t#]*([A-Z0-9-]{5,})/i)
     const cardSection = text.match(/payment method([\s\S]{0,160})/i)?.[1] ?? text
     const cardMatch = cardSection.match(/(?:card|visa|mastercard|master card|amex|ending in|\*{4}|•{4}|\.{4})[^\d]{0,28}(\d{4})(?!\d)/i)

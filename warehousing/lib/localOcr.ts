@@ -1,4 +1,5 @@
 import type { Bbox, LoggerMessage, Page, Worker } from 'tesseract.js'
+import { extractAmazonDeliveryDate, isAmazonOrder } from './purchaseParsers/amazon'
 import { cambridgeWaterEmailParser } from './purchaseParsers/cambridgeWaterEmail'
 import { reflowUlineScreenshot } from './ulineOcr'
 
@@ -167,6 +168,42 @@ async function readCostcoColumns(file: File, worker: Worker, page: Page) {
   }
 }
 
+async function readAmazonDeliveryBanner(file: File, worker: Worker, page: Page, reference: Date) {
+  const lines = page.blocks?.flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines)) ?? []
+  const summaryEnd = lines.find(line => /^placed by\b/i.test(line.text.trim()))
+    ?? lines.find(line => /^grand total\b/i.test(line.text.trim()))
+  const seller = lines.find(line => /\bsold by\s*:/i.test(line.text)
+    && (!summaryEnd || line.bbox.y0 > summaryEnd.bbox.y1))
+  const bitmap = await createImageBitmap(file)
+  try {
+    // The delivery banner sits after the summary and before the first product.
+    const top = summaryEnd?.bbox.y1
+      ?? Math.max(0, (seller?.bbox.y0 ?? bitmap.height * 0.65) - Math.round(bitmap.height * 0.25))
+    const bottom = Math.min(bitmap.height, seller?.bbox.y0 ?? top + Math.round(bitmap.height * 0.28))
+    const height = bottom - top
+    const width = Math.round(bitmap.width * 0.7)
+    if (height <= 0 || width <= 0) return undefined
+
+    const canvas = document.createElement('canvas')
+    canvas.width = width * 2
+    canvas.height = height * 2
+    const context = canvas.getContext('2d')
+    if (!context) return undefined
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(bitmap, 0, top, width, height, 0, 0, canvas.width, canvas.height)
+    const result = await worker.recognize(canvas)
+    const rows = result.data.text.split(/\n+/).map(row => row.trim()).filter(Boolean)
+    for (const [index, row] of rows.entries()) {
+      if (extractAmazonDeliveryDate(row, reference)) return row
+      const pair = [row, rows[index + 1]].filter(Boolean).join('\n')
+      if (extractAmazonDeliveryDate(pair, reference) && !extractAmazonDeliveryDate(rows[index + 1] ?? '', reference)) return pair
+    }
+    return undefined
+  } finally {
+    bitmap.close()
+  }
+}
+
 /** Runs entirely in the browser. The image is never uploaded to an OCR API. */
 export async function recognizeImageLocally(file: File, onProgress?: (progress: number, status: string) => void) {
   progressListener = onProgress
@@ -200,30 +237,13 @@ export async function recognizeImageLocally(file: File, onProgress?: (progress: 
       // Keep the original OCR text if the optional column pass fails.
     }
 
-    // Amazon's order page often has a small delivery banner between the order
-    // summary and product list. A full-page OCR pass can skip that banner, so
-    // retry that band at higher resolution when no delivery status was found.
-    if (/amazon|order details/i.test(text) && !/\b(?:delivered|delivery date|arrived|received)\b/i.test(text)) {
+    const reference = new Date()
+    if (isAmazonOrder(text) && !extractAmazonDeliveryDate(text, reference)) {
       try {
-        const bitmap = await createImageBitmap(file)
-        const canvas = document.createElement('canvas')
-        const cropWidth = Math.max(1, Math.floor(bitmap.width * 0.8))
-        const cropHeight = Math.max(1, Math.floor(bitmap.height * 0.2))
-        canvas.width = Math.round(cropWidth * 1.6)
-        canvas.height = Math.round(cropHeight * 1.6)
-        const context = canvas.getContext('2d')
-        if (context) {
-          context.drawImage(bitmap, 0, Math.floor(bitmap.height * 0.4), cropWidth, cropHeight, 0, 0, canvas.width, canvas.height)
-          const cropResult = await worker.recognize(canvas)
-          const cropRows = cropResult.data.text.split(/\n+/).map(row => row.trim()).filter(Boolean)
-          const markerIndex = cropRows.findIndex(row => /\b(?:delivered|delivery date|arrived|received)\b/i.test(row))
-          if (markerIndex >= 0) {
-            const statusRows = cropRows.slice(markerIndex, markerIndex + 2)
-            return `${text}\n${statusRows.join('\n')}`.trim()
-          }
-        }
+        const banner = await readAmazonDeliveryBanner(file, worker, result.data, reference)
+        if (banner) return `${text}\n${banner}`
       } catch {
-        // Keep the full-page OCR result if the optional crop pass is unavailable.
+        // Keep the order text if the optional delivery banner pass fails.
       }
     }
     return text

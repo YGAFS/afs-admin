@@ -352,6 +352,7 @@ export default function NewPurchasePage() {
   async function runOcr(files: File[]) {
     const images = files.filter(file => file.type.startsWith('image/'))
     if (!images.length) return
+    const referenceDate = new Date()
     for (const file of images) ocrPages.current.set(file, '')
 
     const batch = ocrQueue.current.then(async () => {
@@ -392,7 +393,7 @@ export default function NewPurchasePage() {
       } else {
         const text = parts.join('\n\f\n')
         setRecognizedText(text)
-        parseInput({ ocrText: text })
+        parseInput({ ocrText: text, referenceDate })
       }
     })
     ocrQueue.current = batch.catch(() => {})
