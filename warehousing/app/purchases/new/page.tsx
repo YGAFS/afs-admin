@@ -133,6 +133,8 @@ export default function NewPurchasePage() {
   const searchParams = useSearchParams()
   const requestId = searchParams.get('request')
   const fileInput = useRef<HTMLInputElement>(null)
+  const ocrPages = useRef(new Map<File, string>())
+  const ocrQueue = useRef(Promise.resolve())
 
   const [companyId, setCompanyId] = useState<CompanyId>('afs')
   const [vendorName, setVendorName] = useState('')
@@ -344,25 +346,45 @@ export default function NewPurchasePage() {
   async function runOcr(files: File[]) {
     const images = files.filter(file => file.type.startsWith('image/'))
     if (!images.length) return
-    const parts: string[] = []
-    for (const file of images) {
-      try {
-        const text = await recognizeImageLocally(file, (progress, status) => setOcrProgress({ fileName: file.name, progress, status }))
-        if (text) parts.push(text)
-      } catch (caught) {
-        setError(caught instanceof Error
-          ? `Local OCR failed: ${caught.message}`
-          : 'Local OCR failed. Manual entry remains available.')
+    for (const file of images) ocrPages.current.set(file, '')
+
+    const batch = ocrQueue.current.then(async () => {
+      const parts: string[] = []
+      for (const file of images) {
+        if (!ocrPages.current.has(file)) continue
+        try {
+          const text = await recognizeImageLocally(file, (progress, status) => setOcrProgress({ fileName: file.name, progress, status }))
+          if (text && ocrPages.current.has(file)) {
+            ocrPages.current.set(file, text)
+            parts.push(text)
+          }
+        } catch (caught) {
+          setError(caught instanceof Error
+            ? `Local OCR failed: ${caught.message}`
+            : 'Local OCR failed. Manual entry remains available.')
+        }
       }
-    }
-    setOcrProgress(null)
-    const text = parts.join('\n')
-    if (text) {
-      setRecognizedText(text)
-      parseInput({ ocrText: text })
-    } else {
-      setParseMessage('The image was attached, but OCR found no text. Manual entry remains available.')
-    }
+      setOcrProgress(null)
+      if (!parts.length) {
+        setParseMessage('The image was attached, but OCR found no text. Manual entry remains available.')
+        return
+      }
+
+      // Costco orders can span several screenshots pasted in separate batches.
+      const combinedText = [...ocrPages.current.values()].filter(Boolean).join('\n\f\n')
+      const combined = parsePurchaseInput({ ocrText: combinedText })
+      if (combined.parserId === 'costco') {
+        setRecognizedText(combinedText)
+        setShowMissingFields(true)
+        applySuggestion(combined, combinedText)
+      } else {
+        const text = parts.join('\n')
+        setRecognizedText(text)
+        parseInput({ ocrText: text })
+      }
+    })
+    ocrQueue.current = batch.catch(() => {})
+    await batch
   }
 
   async function handlePaste(event: React.ClipboardEvent<HTMLDivElement>) {
@@ -700,7 +722,10 @@ export default function NewPurchasePage() {
                   <option value="screenshot">Screenshot</option>
                   <option value="other">Other</option>
                 </select>
-                <button type="button" onClick={() => setAttachments(current => current.filter(value => value.key !== attachment.key))} className="text-xs text-ink-faint hover:text-signal-neg">Remove</button>
+                <button type="button" onClick={() => {
+                  ocrPages.current.delete(attachment.file)
+                  setAttachments(current => current.filter(value => value.key !== attachment.key))
+                }} className="text-xs text-ink-faint hover:text-signal-neg">Remove</button>
               </div>
             ))}
           </div>

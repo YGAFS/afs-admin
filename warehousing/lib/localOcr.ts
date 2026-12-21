@@ -1,4 +1,4 @@
-import type { LoggerMessage, Worker } from 'tesseract.js'
+import type { Bbox, LoggerMessage, Page, Worker } from 'tesseract.js'
 
 let workerPromise: Promise<Worker> | null = null
 let progressListener: ((progress: number, status: string) => void) | undefined
@@ -21,13 +21,101 @@ function getWorker() {
   return workerPromise
 }
 
+async function readCostcoColumns(file: File, worker: Worker, page: Page) {
+  const rows = page.blocks?.flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines)) ?? []
+  const words = rows.flatMap(row => row.words)
+  const subtotal = words.find(word => /^subtotal$/i.test(word.text))
+  const orderTotal = words.find(word => /^total$/i.test(word.text) && subtotal
+    && word.bbox.y0 > subtotal.bbox.y0 && Math.abs(word.bbox.x0 - subtotal.bbox.x0) < 20)
+  const summary = subtotal && orderTotal && /order summary/i.test(page.text)
+
+  // Product-only screenshots can start midway through a Costco shipment.
+  const itemLabels = rows.flatMap(row => row.words.flatMap((word, index) => {
+    const sku = row.words[index + 1]?.text.match(/^#?(\d{4,8})$/)?.[1]
+    return /^item$/i.test(word.text) && sku ? [{ bbox: word.bbox, sku }] : []
+  }))
+  const actionLabels = rows.flatMap(row => row.words.filter((_, index) =>
+    /^(?:buy again|return or replace item|write a review)\b/i.test(
+      row.words.slice(index, index + 4).map(word => word.text).join(' '),
+    )))
+  const products = itemLabels.length > 0 && actionLabels.length > 0
+    && /costco|return or replace item\b/i.test(page.text)
+    && /\bquantity\s*:?\s*\d/i.test(page.text)
+  if (!summary && !products) return undefined
+
+  const bitmap = await createImageBitmap(file)
+  try {
+    const canvas = document.createElement('canvas')
+    const context = canvas.getContext('2d')
+    if (!context) return undefined
+
+    context.imageSmoothingQuality = 'high'
+    const readColumns = async (bounds: Bbox) => {
+      const x = Math.max(0, bounds.x0)
+      const y = Math.max(0, bounds.y0)
+      const width = Math.min(bitmap.width, bounds.x1) - x
+      const height = Math.min(bitmap.height, bounds.y1) - y
+      if (width <= 0 || height <= 0) return ''
+      const scale = Math.min(2, 3000 / Math.max(width, height))
+      canvas.width = Math.round(width * scale)
+      canvas.height = Math.round(height * scale)
+      context.drawImage(bitmap, x, y, width, height, 0, 0, canvas.width, canvas.height)
+      const result = await worker.recognize(canvas)
+      return result.data.text.trim()
+    }
+
+    let summaryText = ''
+    let pageText = page.text.trim()
+    const { PSM } = await import('tesseract.js')
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK })
+    try {
+      if (summary) {
+        const padding = Math.ceil((subtotal.bbox.y1 - subtotal.bbox.y0) / 2)
+        summaryText = await readColumns({
+          x0: subtotal.bbox.x0 - padding,
+          y0: subtotal.bbox.y0 - padding,
+          x1: bitmap.width,
+          y1: orderTotal.bbox.y1 + padding,
+        })
+      }
+      if (products) {
+        const first = itemLabels[0].bbox
+        const padding = first.y1 - first.y0
+        const top = Math.min(...itemLabels.map(word => word.bbox.y0)) - 4 * padding
+        const productText = await readColumns({
+          x0: Math.min(...itemLabels.map(word => word.bbox.x0)) - padding,
+          y0: top,
+          x1: Math.min(...actionLabels.map(word => word.bbox.x0)) - padding,
+          y1: bitmap.height,
+        })
+        if (itemLabels.every(({ sku }) => new RegExp(`\\bitem\\s*#?\\s*${sku}\\b`, 'i').test(productText))) {
+          const header = rows.filter(row => row.bbox.y1 < top).map(row => row.text.trim())
+          pageText = [...header, productText].join('\n')
+        }
+      }
+    } finally {
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO })
+    }
+    return summaryText ? `${summaryText}\n${pageText}` : pageText
+  } finally {
+    bitmap.close()
+  }
+}
+
 /** Runs entirely in the browser. The image is never uploaded to an OCR API. */
 export async function recognizeImageLocally(file: File, onProgress?: (progress: number, status: string) => void) {
   progressListener = onProgress
   try {
     const worker = await getWorker()
-    const result = await worker.recognize(file)
+    const result = await worker.recognize(file, {}, { blocks: true })
     const text = result.data.text.trim()
+
+    try {
+      const costcoText = await readCostcoColumns(file, worker, result.data)
+      if (costcoText) return costcoText
+    } catch {
+      // Keep the original OCR text if the optional column pass fails.
+    }
 
     // Amazon's order page often has a small delivery banner between the order
     // summary and product list. A full-page OCR pass can skip that banner, so
