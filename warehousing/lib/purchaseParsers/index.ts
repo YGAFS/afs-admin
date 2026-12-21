@@ -1,10 +1,12 @@
 import { amazonParser } from './amazon'
+import { cambridgeWaterEmailParser } from './cambridgeWaterEmail'
 import { costcoParser } from './costco'
 import { officebuggyParser } from './officebuggy'
 import { ulineParser } from './uline'
 import type { ParsedPurchaseSuggestion, PurchaseParseInput, PurchaseParser } from './types'
 
 const parsers: PurchaseParser[] = [
+  cambridgeWaterEmailParser,
   ulineParser,
   officebuggyParser,
   costcoParser,

@@ -8,6 +8,7 @@ import { useAuth } from '@/app/providers'
 import { useSearchParams } from 'next/navigation'
 import { sendGraphMail, sendPendingMailAfterRedirect } from '@/lib/graphMail'
 import { recognizeImageLocally } from '@/lib/localOcr'
+import { cambridgeWaterEmailParser } from '@/lib/purchaseParsers/cambridgeWaterEmail'
 import { parsePurchaseInput, type ParsedPurchaseSuggestion, type PurchaseParseInput } from '@/lib/purchaseCapture'
 import type { Category, CompanyId, Location, PaymentMethod, PurchaseRequest } from '@/lib/types'
 
@@ -288,6 +289,7 @@ export default function NewPurchasePage() {
   }
 
   function applySuggestion(suggestion: ParsedPurchaseSuggestion, sourceText: string) {
+    if (suggestion.notes) setPurchaseNotes(current => current || suggestion.notes || '')
     if (suggestion.vendorName) setVendorName(suggestion.vendorName)
     if (suggestion.orderDate) setOrderDate(suggestion.orderDate)
     if (suggestion.expectedDeliveryDate) setExpectedDeliveryDate(suggestion.expectedDeliveryDate)
@@ -326,8 +328,10 @@ export default function NewPurchasePage() {
     const extracted = [suggestion.vendorName, suggestion.orderDate, suggestion.expectedDeliveryDate, suggestion.orderNumber, suggestion.total, suggestion.cardLast4, suggestion.shippingLocationText]
       .filter(value => value !== undefined).length
     const warning = suggestion.warnings.length ? ` ${suggestion.warnings.join(' ')}` : ''
-    setParseMessage(suggestion.parserId
-      ? `${suggestion.parserId.toUpperCase()} parser suggested ${extracted} key fields locally.${warning}`
+    const parserLabel = suggestion.parserId === cambridgeWaterEmailParser.id
+      ? 'Cambridge Water email receipt' : suggestion.parserId?.toUpperCase()
+    setParseMessage(parserLabel
+      ? `${parserLabel} parser suggested ${extracted} key fields locally.${warning}`
       : `No supported vendor parser matched. Manual entry remains available.${warning}`)
   }
 
@@ -359,6 +363,12 @@ export default function NewPurchasePage() {
           if (text && ocrPages.current.has(file)) {
             ocrPages.current.set(file, text)
             parts.push(text)
+            if (cambridgeWaterEmailParser.canParse({ ocrText: text })) {
+              setAttachments(current => current.map(attachment =>
+                attachment.file === file && attachment.attachmentType === 'screenshot'
+                  ? { ...attachment, attachmentType: 'receipt' }
+                  : attachment))
+            }
           }
         } catch (caught) {
           setError(caught instanceof Error
@@ -380,7 +390,7 @@ export default function NewPurchasePage() {
         setShowMissingFields(true)
         applySuggestion(combined, combinedText)
       } else {
-        const text = parts.join('\n')
+        const text = parts.join('\n\f\n')
         setRecognizedText(text)
         parseInput({ ocrText: text })
       }

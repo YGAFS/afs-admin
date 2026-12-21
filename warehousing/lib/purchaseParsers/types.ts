@@ -20,6 +20,7 @@ export type ParsedPurchaseSuggestion = {
   currency?: 'CAD' | 'USD'
   cardLast4?: string
   shippingLocationText?: string
+  notes?: string
   lines: ParsedPurchaseLine[]
   warnings: string[]
 }

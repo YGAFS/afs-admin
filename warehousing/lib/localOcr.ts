@@ -1,4 +1,5 @@
 import type { Bbox, LoggerMessage, Page, Worker } from 'tesseract.js'
+import { cambridgeWaterEmailParser } from './purchaseParsers/cambridgeWaterEmail'
 import { reflowUlineScreenshot } from './ulineOcr'
 
 let workerPromise: Promise<Worker> | null = null
@@ -20,6 +21,44 @@ function getWorker() {
     })
   }
   return workerPromise
+}
+
+async function readCambridgeEmailCard(file: File, worker: Worker, page: Page) {
+  const lines = page.blocks?.flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines)) ?? []
+  const label = lines.find(line => /^card number\b/i.test(line.text))
+  const value = label?.words.at(-1)
+  if (!value || !label || label.words.length < 3) return undefined
+
+  // The receipt masks the card number. Isolate the tail so the repeated mask
+  // characters do not obscure the four printed digits.
+  const { x0, x1, y0, y1 } = value.bbox
+  const textHeight = y1 - y0
+  const left = Math.max(x0, x1 - Math.ceil(textHeight * 4.5))
+  const top = Math.max(0, y0 - Math.ceil(textHeight / 2))
+  const bitmap = await createImageBitmap(file)
+  try {
+    const width = Math.min(bitmap.width, x1 + textHeight) - left
+    const height = Math.min(bitmap.height, y1 + Math.ceil(textHeight / 2)) - top
+    const canvas = document.createElement('canvas')
+    canvas.width = width * 4
+    canvas.height = height * 4
+    const context = canvas.getContext('2d')
+    if (!context) return undefined
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(bitmap, left, top, width, height, 0, 0, canvas.width, canvas.height)
+
+    const { PSM } = await import('tesseract.js')
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE, tessedit_char_whitelist: '*0123456789' })
+    try {
+      const result = await worker.recognize(canvas)
+      // Require a visible mask as well as four digits before suggesting a card.
+      return result.data.text.trim().match(/^\*+\s*(\d{4})$/)?.[1]
+    } finally {
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO, tessedit_char_whitelist: '' })
+    }
+  } finally {
+    bitmap.close()
+  }
 }
 
 async function readUlineTable(file: File, worker: Worker) {
@@ -135,6 +174,19 @@ export async function recognizeImageLocally(file: File, onProgress?: (progress: 
     const worker = await getWorker()
     const result = await worker.recognize(file, {}, { blocks: true })
     const text = result.data.text.trim()
+
+    const receipt = { ocrText: text }
+    if (cambridgeWaterEmailParser.canParse(receipt)) {
+      try {
+        if (!cambridgeWaterEmailParser.parse(receipt).cardLast4) {
+          const card = await readCambridgeEmailCard(file, worker, result.data)
+          if (card) return `${text}\nCard number: ****${card}`
+        }
+      } catch {
+        // The receipt fields remain usable when the masked card is unreadable.
+      }
+      return text
+    }
 
     try {
       if (/\buline\b/i.test(text) && /order\s+(?:details|date)|order\s*#/i.test(text)) {
