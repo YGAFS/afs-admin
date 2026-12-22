@@ -176,7 +176,7 @@ export default function NewPurchasePage() {
   const [sendingEmail, setSendingEmail] = useState(false)
   const [bookkeepingEmail, setBookkeepingEmail] = useState('')
   const [emailMessage, setEmailMessage] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<React.ReactNode>(null)
   const [saved, setSaved] = useState<{ id: string; purchaseNumber: string; warnings: string[] } | null>(null)
 
   useEffect(() => {
@@ -576,7 +576,24 @@ export default function NewPurchasePage() {
     }).select('id,purchase_number').single()
 
     if (purchaseError || !purchase) {
-      setError(purchaseError?.message ?? 'Could not create the purchase draft.')
+      if (purchaseError?.code === '23505' && purchaseError.message.includes('purchases_vendor_order_uidx')) {
+        // Match the unique index without treating vendor names as LIKE patterns.
+        const { data: matches } = await supabase.from('purchases')
+          .select('id,vendor_name,created_by_user_id')
+          .eq('company_id', companyId).eq('order_number', orderNumber.trim())
+        const existing = matches?.find(row => row.vendor_name?.toLowerCase() === vendorName.trim().toLowerCase())
+        setError(<>
+          {companyId.toUpperCase()} already has a purchase for {vendorName.trim()} order {orderNumber.trim()}. No changes were saved.{' '}
+          {existing ? <>
+            <a className="font-semibold underline" href={`/purchases/${existing.id}`} target="_blank" rel="noopener noreferrer">Open existing purchase</a>
+            {existing.created_by_user_id === user.id
+              ? ' and choose Edit Purchase to update items or add a missing item.'
+              : ' and ask the creator to update the items.'}
+          </> : 'Check the order number or ask an administrator to locate the purchase.'}
+        </>)
+      } else {
+        setError(purchaseError?.message ?? 'Could not create the purchase draft.')
+      }
       setSaving(false)
       return
     }
@@ -902,7 +919,8 @@ export default function NewPurchasePage() {
       {error && <div className="bg-red-50 border border-red-200 text-signal-neg text-sm rounded-lg px-4 py-3 whitespace-pre-wrap">{error}</div>}
       {saved && (
         <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 text-sm text-ink">
-          <div className="font-semibold">Draft saved: {saved.purchaseNumber}</div>
+          <div className="font-semibold">Draft saved: <a className="underline" href={`/purchases/${saved.id}`} target="_blank" rel="noopener noreferrer">{saved.purchaseNumber}</a></div>
+          <p className="text-sm">Open the saved draft and choose Edit Purchase to make changes.</p>
           <div className="text-xs text-ink-muted mt-1">ID: {saved.id}</div>
           {saved.warnings.length > 0 && <ul className="list-disc ml-5 mt-2 text-xs text-amber-700">{saved.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
         </div>
