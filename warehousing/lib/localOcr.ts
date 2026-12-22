@@ -238,7 +238,7 @@ async function readAmazonOrderColumns(file: File, worker: Worker, page: Page) {
         if (/subtotal\s*:\s*\$/i.test(summary) && /grand total\s*:\s*\$/i.test(summary)) summaryText = summary
       }
       if (titleStart && columnStart != null) {
-        const right = Math.round(bitmap.width * 0.71)
+        const right = Math.round(bitmap.width * 0.68)
         const product = await readRegion({
           x0: columnStart - 8,
           x1: right,

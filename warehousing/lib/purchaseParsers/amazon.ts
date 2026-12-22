@@ -10,6 +10,7 @@ const amazonOrderPattern = /\border\s*(?:number|#|no\.?)\s*[:.]?\s*(\d{3})\s*[-\
 
 export function isAmazonOrder(text: string) {
   return /\bamazon\b/i.test(text) || amazonOrderPattern.test(text)
+    || (amazonSellerLabel.test(text) && /\b(?:buy it again|return or replace items|track package)\b/i.test(text))
     || (/\byour orders\b/i.test(text) && /\border details\b/i.test(text)
       && /\b(?:ask a product-related question|return or replace items)\b/i.test(text))
 }
@@ -183,7 +184,7 @@ function extractShippingLocation(text: string) {
   return captured.join(', ') || undefined
 }
 
-function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurchaseLine[] {
+function textLines(text: string, ocrMode = false): ParsedPurchaseLine[] {
   const rows = text.split(/\n+/).map(line => line.trim()).filter(Boolean)
   const found: ParsedPurchaseLine[] = []
   const invoiceLike = /your invoice[\s\S]*?for order/i.test(text) || /\bSKU\s*:/i.test(text)
@@ -244,6 +245,8 @@ function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurc
     const nameParts: string[] = []
     for (let before = index - 1; before >= Math.max(0, index - 6); before -= 1) {
       const row = rows[before]
+      if (/\b(?:front desk|receptionist|handed directly|your package was left)\b/i.test(row)
+        || /^\W*(?:retu(?:rn|m)\s*or\s*replace\s*items|®)/i.test(row)) break
       const title = row.split(productButton)[0].replace(/[()|~—]+\s*$/, '').trim()
       if (!title || title.search(deliveryMarker) === 0 || amazonSellerLabel.test(title)
         || /^(?:placed by|order details|order summary|grand total|payment method|ship to|(?:qty|quantity)\b|["“']?\s*[$S]\s*\d)/i.test(title)) break
@@ -267,6 +270,10 @@ function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurc
       lineTotal: quantity != null && unitPrice != null ? Number((quantity * unitPrice).toFixed(2)) : undefined,
     })
   }
+  return found
+}
+
+function reconcileQuantities(found: ParsedPurchaseLine[], subtotal?: number) {
   if (subtotal != null && found.length > 1) {
     const inferred: Array<{ index: number; quantity: number }> = []
     found.forEach((line, index) => {
@@ -280,7 +287,6 @@ function textLines(text: string, subtotal?: number, ocrMode = false): ParsedPurc
   for (const line of found) {
     if (line.quantity != null && line.unitPrice != null) line.lineTotal = Number((line.quantity * line.unitPrice).toFixed(2))
   }
-  return found
 }
 
 function mergeLines(htmlLines: ParsedPurchaseLine[], parsedLines: ParsedPurchaseLine[], subtotal?: number) {
@@ -307,7 +313,9 @@ export const amazonParser: PurchaseParser = {
     const genericInvoice = !isAmazonOrder(text) && !/\bamazon\.[a-z]{2,3}\b/i.test(input.html ?? '')
     const ocrMode = !!input.ocrText && !input.text && !input.html
     const subtotal = labeledAmount(text, [/item\(s\) subtotal/, /items? subtotal/, /subtotal/], ocrMode)
-    const parsedLines = textLines(text, subtotal, ocrMode)
+    // Bound title and price searches to one screenshot, then reconcile the entire order.
+    const parsedLines = text.split('\f').flatMap(page => textLines(page, ocrMode))
+    if (!genericInvoice) reconcileQuantities(parsedLines, subtotal)
     const dateMatch = text.match(/(?:order placed|order date|purchased on|invoice date)\s*:?[ \t]*([A-Za-z]+\s+\d{1,2}\s*,?\s*\d{4}|\d{1,2}[\/-]\d{1,2}[\/-]\d{4}|\d{4}-\d{2}-\d{2})/i)
     const orderDate = isoDate(dateMatch?.[1])
     const reference = input.referenceDate ?? new Date()
@@ -319,6 +327,12 @@ export const amazonParser: PurchaseParser = {
       ?? cardSection.match(/(?:visa|mastercard|amex)[\s\S]{0,30}?(\d{4})(?!\d)/i)
     const orderNumber = amazonOrder ? `${amazonOrder[1]}-${amazonOrder[2]}-${amazonOrder[3]}` : genericOrder?.[1]
     const lines = mergeLines(htmlLines, parsedLines, subtotal)
+    const handling = labeledAmount(text, [/shipping\s*&\s*handling/, /shipping/], ocrMode)
+    const freeShipping = text.match(/free shipping\s*:?\s*[-−]\s*(?:CA|US)?\$\s*([\d,]+\.\d{2})/i)
+    const discount = amount(freeShipping?.[1]) ?? 0
+    const total = labeledAmount(text, [/grand total\s*\(\s*incl\.?\s*tax\s*\)/, /grand total/, /order total/, /(?:^|\n)total\b/], ocrMode)
+    const usOrder = /\bUSD\b|US\$/i.test(text)
+      || (!genericInvoice && !/\bCAD\b|CA\$|GST\/HST/i.test(text) && /\bUnited States\b|\b[A-Z]{2}\s+\d{5}-\d{4}\b/i.test(text))
     const suggestion: ParsedPurchaseSuggestion = {
       parserId: genericInvoice ? 'invoice' : 'amazon',
       vendorName: genericInvoice ? undefined : 'Amazon',
@@ -327,9 +341,9 @@ export const amazonParser: PurchaseParser = {
       orderNumber,
       subtotal,
       tax: summedTax(text, ocrMode),
-      shipping: labeledAmount(text, [/shipping\s*&\s*handling/, /shipping/], ocrMode),
-      total: labeledAmount(text, [/grand total\s*\(\s*incl\.?\s*tax\s*\)/, /grand total/, /order total/, /total/], ocrMode) ?? lastMoneyAmount(text, ocrMode),
-      currency: /\bUSD\b|US\$/i.test(text) ? 'USD' : 'CAD',
+      shipping: handling == null ? undefined : Number((handling - discount).toFixed(2)),
+      total: total ?? (genericInvoice ? lastMoneyAmount(text, ocrMode) : undefined),
+      currency: usOrder ? 'USD' : 'CAD',
       cardLast4: cardMatch?.[1],
       shippingLocationText: extractShippingLocation(text),
       lines,

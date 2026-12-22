@@ -385,10 +385,10 @@ export default function NewPurchasePage() {
         return
       }
 
-      // Costco orders can span several screenshots pasted in separate batches.
+      // Costco and Amazon orders can span several screenshots pasted in separate batches.
       const combinedText = [...ocrPages.current.values()].filter(Boolean).join('\n\f\n')
-      const combined = parsePurchaseInput({ ocrText: combinedText })
-      if (combined.parserId === 'costco') {
+      const combined = parsePurchaseInput({ ocrText: combinedText, referenceDate })
+      if (combined.parserId === 'costco' || combined.parserId === 'amazon') {
         setRecognizedText(combinedText)
         setShowMissingFields(true)
         applySuggestion(combined, combinedText)

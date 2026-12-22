@@ -87,3 +87,34 @@ test('Amazon retains separate product prices and quantities', () => {
     ['Second Product', 1, 12.75],
   ])
 })
+
+const summary = [
+  'Order # 113-1234567-7654321', 'United States', 'Item(s) Subtotal: $59.57',
+  'Shipping & Handling: $6.99', 'Free Shipping: -$6.99',
+  'Estimated tax to be $5.21', 'collected:', 'Grand Total: $64.78',
+].join('\n')
+const first = 'Kleenex Facial Tissue\nSold by: Amazon\n$27.97'
+const rest = [
+  'ecember 9 C irectly to a receptionist or someone at a front desk.',
+  'Vobou Correction Tape', 'Sold by: Seller', '$9.99', 'Buy it again',
+  'Lysol Wipes', 'Sold by: Amazon', '$12.12', 'Buy it again',
+  '(24 Pads) Sticky Notes', 'Sold by: Seller', '$9.49',
+].join('\n')
+
+test('Amazon keeps the summary and four items across either screenshot split', () => {
+  for (const pages of [[summary, first + '\n' + rest], [summary + '\n' + first, rest]]) {
+    const result = amazonParser.parse({ ocrText: pages.join('\n\f\n') })
+    assert.deepEqual([result.subtotal, result.tax, result.shipping, result.total, result.currency],
+      [59.57, 5.21, 0, 64.78, 'USD'])
+    assert.deepEqual(result.lines.map(line => [line.rawVendorProductName, line.lineTotal]), [
+      ['Kleenex Facial Tissue', 27.97], ['Vobou Correction Tape', 9.99],
+      ['Lysol Wipes', 12.12], ['(24 Pads) Sticky Notes', 9.49],
+    ])
+  }
+})
+
+test('Amazon never treats an item price or subtotal as the order total', () => {
+  for (const ocrText of [rest, 'Subtotal: $59.57\n' + first]) {
+    assert.equal(amazonParser.parse({ ocrText }).total, undefined)
+  }
+})
