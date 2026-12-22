@@ -19,3 +19,4 @@ await Promise.all(assets.map(async ([source, destination]) => {
 }))
 
 console.log(`Prepared ${assets.length} local Tesseract assets.`)
+await copyFile('node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs', 'public/pdf.worker.min.mjs')

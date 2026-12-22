@@ -7,6 +7,8 @@ import { createClient } from '@supabase/supabase-js'
 import { useAuth } from '@/app/providers'
 import { useSearchParams } from 'next/navigation'
 import { sendGraphMail, sendPendingMailAfterRedirect } from '@/lib/graphMail'
+import { isPdf, readPdfLocally } from '@/lib/localPdf'
+import { goDaddyParser } from '@/lib/purchaseParsers/godaddy'
 import { recognizeImageLocally } from '@/lib/localOcr'
 import { cambridgeWaterEmailParser } from '@/lib/purchaseParsers/cambridgeWaterEmail'
 import { parsePurchaseInput, type ParsedPurchaseSuggestion, type PurchaseParseInput } from '@/lib/purchaseCapture'
@@ -282,7 +284,7 @@ export default function NewPurchasePage() {
       accepted.push({
         key: crypto.randomUUID(),
         file,
-        attachmentType: attachmentType ?? (file.type.startsWith('image/') ? 'screenshot' : file.type === 'application/pdf' ? 'invoice' : 'other'),
+        attachmentType: attachmentType ?? (file.type.startsWith('image/') ? 'screenshot' : isPdf(file) ? 'invoice' : 'other'),
       })
     }
     setAttachments(current => [...current, ...accepted])
@@ -291,6 +293,16 @@ export default function NewPurchasePage() {
   }
 
   function applySuggestion(suggestion: ParsedPurchaseSuggestion, sourceText: string) {
+    if (!requestId && suggestion.companyId && suggestion.companyId !== companyId) {
+      setCompanyId(suggestion.companyId)
+      setLocationId('')
+      setPaymentMethodId('')
+    }
+    if (suggestion.parserId === 'godaddy' && !requestId) {
+      const product = suggestion.lines[0]?.rawVendorProductName
+      setPurchaseTitle(current => current || product || 'GoDaddy')
+      setDescription(current => current === 'Office Supplies' ? product || 'GoDaddy' : current)
+    }
     if (suggestion.notes) setPurchaseNotes(current => current || suggestion.notes || '')
     if (suggestion.vendorName) setVendorName(suggestion.vendorName)
     if (suggestion.orderDate) setOrderDate(suggestion.orderDate)
@@ -321,7 +333,7 @@ export default function NewPurchasePage() {
 
     const locationSource = suggestion.parserId === 'uline' && suggestion.shippingLocationText
       ? suggestion.shippingLocationText : sourceText
-    const possibleLocation = locations.find(location => {
+    const possibleLocation = suggestion.parserId !== 'godaddy' && locations.find(location => {
       const haystack = locationSource.toLowerCase()
       return haystack.includes(location.name.toLowerCase()) || !!location.city && haystack.includes(location.city.toLowerCase())
     })
@@ -351,37 +363,38 @@ export default function NewPurchasePage() {
     if (match) setLocationId(match.id)
   }, [shippingLocationText, locations, locationId])
 
-  async function runOcr(files: File[]) {
-    const images = files.filter(file => file.type.startsWith('image/'))
-    if (!images.length) return
+  async function readAttachments(files: File[]) {
+    const documents = files.filter(file => file.type.startsWith('image/') || isPdf(file))
+    if (!documents.length) return
     const referenceDate = new Date()
-    for (const file of images) ocrPages.current.set(file, '')
+    for (const file of documents) ocrPages.current.set(file, '')
 
     const batch = ocrQueue.current.then(async () => {
       const parts: string[] = []
-      for (const file of images) {
+      for (const file of documents) {
         if (!ocrPages.current.has(file)) continue
         try {
-          const text = await recognizeImageLocally(file, (progress, status) => setOcrProgress({ fileName: file.name, progress, status }))
+          const report = (progress: number, status: string) => setOcrProgress({ fileName: file.name, progress, status })
+          const text = isPdf(file) ? await readPdfLocally(file, report) : await recognizeImageLocally(file, report)
           if (text && ocrPages.current.has(file)) {
             ocrPages.current.set(file, text)
             parts.push(text)
-            if (cambridgeWaterEmailParser.canParse({ ocrText: text })) {
+            if (cambridgeWaterEmailParser.canParse({ ocrText: text }) || goDaddyParser.canParse({ text })) {
               setAttachments(current => current.map(attachment =>
-                attachment.file === file && attachment.attachmentType === 'screenshot'
+                attachment.file === file && ['screenshot', 'invoice'].includes(attachment.attachmentType)
                   ? { ...attachment, attachmentType: 'receipt' }
                   : attachment))
             }
           }
         } catch (caught) {
           setError(caught instanceof Error
-            ? `Local OCR failed: ${caught.message}`
-            : 'Local OCR failed. Manual entry remains available.')
+            ? `Local reading failed: ${caught.message}`
+            : 'Local reading failed. Manual entry remains available.')
         }
       }
       setOcrProgress(null)
       if (!parts.length) {
-        setParseMessage('The image was attached, but OCR found no text. Manual entry remains available.')
+        setParseMessage('No text could be extracted from the attachment. Manual entry remains available.')
         return
       }
 
@@ -409,11 +422,11 @@ export default function NewPurchasePage() {
       .filter(item => item.kind === 'file')
       .map(item => item.getAsFile())
       .filter((file): file is File => !!file)
-    const acceptedFiles = files.length ? appendFiles(files, 'screenshot') : []
+    const acceptedFiles = files.length ? appendFiles(files) : []
 
     const plain = event.clipboardData.getData('text/plain')
     const html = event.clipboardData.getData('text/html')
-    if (acceptedFiles.length) await runOcr(acceptedFiles)
+    if (acceptedFiles.length) await readAttachments(acceptedFiles)
     else if (html?.trim()) {
       const parsed = parsePurchaseInput({ html })
       if (parsed.parserId) parseInput({ html })
@@ -423,7 +436,7 @@ export default function NewPurchasePage() {
         else {
           const imageFiles = await embeddedImageFiles(html)
           const acceptedImages = imageFiles.length ? appendFiles(imageFiles, 'screenshot') : []
-          if (acceptedImages.length) await runOcr(acceptedImages)
+          if (acceptedImages.length) await readAttachments(acceptedImages)
           else parseInput({ html })
         }
       }
@@ -444,7 +457,7 @@ export default function NewPurchasePage() {
       for (const clipboardItem of clipboardItems) {
         for (const type of clipboardItem.types) {
           const blob = await clipboardItem.getType(type)
-          if (type.startsWith('image/')) {
+          if (type.startsWith('image/') || type === 'application/pdf') {
             const extension = type.split('/')[1] || 'png'
             files.push(new File([blob], `clipboard-${Date.now()}.${extension}`, { type }))
           } else if (type === 'text/html') {
@@ -454,8 +467,8 @@ export default function NewPurchasePage() {
           }
         }
       }
-      const acceptedFiles = files.length ? appendFiles(files, 'screenshot') : []
-      if (acceptedFiles.length) await runOcr(acceptedFiles)
+      const acceptedFiles = files.length ? appendFiles(files) : []
+      if (acceptedFiles.length) await readAttachments(acceptedFiles)
       else if (htmlParts.length) {
         const html = htmlParts.join('\n')
         const parsed = parsePurchaseInput({ html })
@@ -467,7 +480,7 @@ export default function NewPurchasePage() {
           else {
             const imageFiles = await embeddedImageFiles(html)
             const acceptedImages = imageFiles.length ? appendFiles(imageFiles, 'screenshot') : []
-            if (acceptedImages.length) await runOcr(acceptedImages)
+            if (acceptedImages.length) await readAttachments(acceptedImages)
             else parseInput({ html })
           }
         }
@@ -720,7 +733,7 @@ export default function NewPurchasePage() {
             </button>
             <input ref={fileInput} type="file" multiple accept="image/*,application/pdf" className="hidden" onChange={async event => {
               const accepted = appendFiles(Array.from(event.target.files ?? []))
-              await runOcr(accepted)
+              await readAttachments(accepted)
               event.target.value = ''
             }} />
           </div>
@@ -729,7 +742,7 @@ export default function NewPurchasePage() {
         <div onPaste={handlePaste} tabIndex={0} className="min-h-32 border-2 border-dashed border-line rounded-xl flex flex-col items-center justify-center text-center p-6 outline-none focus:border-ink cursor-text">
           <div className="text-2xl mb-2">📋</div>
           <div className="text-sm font-medium text-ink">Click here and press Ctrl+V</div>
-          <div className="text-xs text-ink-faint mt-1">Order text, HTML, image, or screenshot</div>
+          <div className="text-xs text-ink-faint mt-1">Order text, HTML, PDF, image, or screenshot</div>
         </div>
 
         {parseMessage && <div className="text-xs text-signal-pos bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">{parseMessage}</div>}
@@ -737,7 +750,7 @@ export default function NewPurchasePage() {
         {ocrProgress && (
           <div className="space-y-1">
             <div className="flex justify-between text-xs text-ink-muted">
-              <span>Running free local OCR · {ocrProgress.fileName} · {ocrProgress.status}</span>
+              <span>Reading locally · {ocrProgress.fileName} · {ocrProgress.status}</span>
               <span>{Math.round(ocrProgress.progress * 100)}%</span>
             </div>
             <div className="h-2 bg-pill rounded-full overflow-hidden"><div className="h-full bg-signal-pos transition-all" style={{ width: `${Math.max(2, ocrProgress.progress * 100)}%` }} /></div>
@@ -746,7 +759,7 @@ export default function NewPurchasePage() {
 
         {recognizedText && (
           <details className="border border-line-soft rounded-lg px-3 py-2">
-            <summary className="text-xs font-semibold text-ink-muted cursor-pointer">Review OCR text</summary>
+            <summary className="text-xs font-semibold text-ink-muted cursor-pointer">Review extracted text</summary>
             <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-xs text-ink-muted">{recognizedText}</pre>
           </details>
         )}

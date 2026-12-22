@@ -9,6 +9,7 @@ export type ParsedPurchaseLine = {
 
 export type ParsedPurchaseSuggestion = {
   parserId: string | null
+  companyId?: 'afs' | 'tnt' | 'zfs'
   vendorName?: string
   orderDate?: string
   expectedDeliveryDate?: string
