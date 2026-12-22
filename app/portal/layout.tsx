@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useState } from 'react'
+import PortalDashboardMenu from './components/PortalDashboardMenu'
 import { signOutPortal } from '@/lib/employeePortal'
 
 export default function PortalLayout({ children }: { children: React.ReactNode }) {
@@ -12,8 +13,9 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
   const home = slug ? `/portal/${slug}` : '/portal'
   async function logout() { await signOutPortal(); router.replace('/portal/login') }
   return <div className="min-h-screen bg-[#f7f8fa] text-ink md:flex">
-    <button aria-label="Open menu" onClick={() => setMenu(!menu)} className="fixed right-4 top-4 z-30 rounded-xl bg-white p-3 shadow md:hidden">☰</button>
-    <aside className={`${menu ? 'block' : 'hidden'} fixed inset-y-0 left-0 z-20 w-72 border-r border-line-soft bg-white p-6 md:static md:block md:w-64 md:shrink-0`}>
+    {slug && <PortalDashboardMenu key={slug} />}
+    <button aria-label="Open menu" onClick={() => setMenu(!menu)} className="fixed left-4 top-4 z-30 h-9 w-9 rounded-xl bg-white shadow md:hidden">☰</button>
+    <aside className={`${menu ? 'block' : 'hidden'} fixed inset-y-0 left-0 z-20 w-72 border-r border-line-soft bg-white p-6 pt-16 md:pt-6 md:static md:block md:w-64 md:shrink-0`}>
       <Link href={home} className="mb-12 flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-ink text-xs font-bold text-white">AFS</span><span className="text-sm font-semibold">Employee Portal</span></Link>
       <p className="mb-3 text-[11px] font-bold tracking-[.18em] text-ink-faint">MY LEAVE</p>
       <nav className="space-y-1">
@@ -27,6 +29,6 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
         <span>Logout</span>
       </button>
     </aside>
-    <main className="min-w-0 flex-1">{children}</main>
+    <main className="min-w-0 flex-1 pt-14 md:pt-0">{children}</main>
   </div>
 }

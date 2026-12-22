@@ -6,11 +6,7 @@ import { getMsal } from '@/lib/msal'
 import type { User } from '@supabase/supabase-js'
 import type { Locale } from '@/lib/i18n'
 import { supabase } from '@/lib/supabase'
-import { INTRANET_SECTIONS } from '@/warehousing/lib/intranetSections'
-
-const ROOT_SECTION_KEYS = INTRANET_SECTIONS.map(section => section.key)
-const ADMIN_EMAILS = ['admin@afstransco.com']
-const WAREHOUSING_ROLES = new Set(['requester', 'purchasing', 'operations', 'bookkeeping', 'admin'])
+import { loadDashboardAccess } from '@/lib/dashboardAccess'
 
 function getSupabase() {
   return supabase
@@ -109,97 +105,16 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     setIsSuperAdmin(false)
     setCanAccessWarehousing(false)
 
-    async function loadAuthorization() {
-      const sb = getSupabase()
-      const { data: profile, error: profileError } = await sb
-        .from('user_profiles')
-        .select('status, authz_migrated_at')
-        .eq('user_id', userId)
-        .maybeSingle()
-
-      // A profile query error is fail-closed. It must never resurrect email access.
-      if (profileError) return
-      if (profile && profile.status !== 'active') return
-
-      if (profile?.authz_migrated_at) {
-        const { data: globalRole, error: globalError } = await sb
-          .from('user_global_roles')
-          .select('role')
-          .eq('user_id', userId)
-          .eq('role', 'super_admin')
-          .maybeSingle()
-        if (globalError) return
-        if (globalRole) {
-          setIsSuperAdmin(true)
-          setCanAccessWarehousing(true)
-          setAllowedSections([...ROOT_SECTION_KEYS])
-          return
-        }
-        const { data: grants, error: grantsError } = await sb
-          .from('user_section_access')
-          .select('section_key')
-          .eq('user_id', userId)
-        if (grantsError) return
-        setAllowedSections((grants ?? []).map(row => row.section_key))
-        const { data: warehousingRole, error: warehousingError } = await sb
-          .from('app_user_roles')
-          .select('role')
-          .eq('user_id', userId)
-          .eq('app_key', 'warehousing')
-          .maybeSingle()
-        if (!warehousingError && warehousingRole && WAREHOUSING_ROLES.has(warehousingRole.role)) setCanAccessWarehousing(true)
-        return
-      }
-
-      // Compatibility is restricted to users without a completed UUID cutover.
-      const normalizedEmail = userEmail?.trim().toLowerCase() ?? ''
-      const { data: legacy, error: legacyError } = await sb
-        .from('user_access')
-        .select('allowed_sections')
-        .eq('email', normalizedEmail)
-        .maybeSingle()
-      if (legacyError) return
-      if (legacy) {
-        const sections = legacy.allowed_sections as string[] | null
-        setAllowedSections(sections === null ? [...ROOT_SECTION_KEYS] : sections)
-        const { data: warehousingRole, error: warehousingError } = await sb
-          .from('app_access')
-          .select('role')
-          .eq('email', normalizedEmail)
-          .eq('app', 'warehousing')
-          .maybeSingle()
-        if (!warehousingError && warehousingRole && WAREHOUSING_ROLES.has(warehousingRole.role)) setCanAccessWarehousing(true)
-        return
-      }
-      // Utility users are authorized by the utility-specific role table. They
-      // still need the top-level section grant here so the shared layout can
-      // render /utilities instead of attempting to navigate to /undefined.
-      const { data: utilityRole, error: utilityRoleError } = await sb
-        .from('utility_user_roles')
-        .select('role')
-        .eq('user_id', userId)
-        .maybeSingle()
-      if (utilityRoleError) return
-      if (utilityRole?.role === 'admin' || utilityRole?.role === 'ap') {
-        setAllowedSections(['utilities'])
-        const { data: warehousingRole, error: warehousingError } = await sb
-          .from('app_access')
-          .select('role')
-          .eq('email', normalizedEmail)
-          .eq('app', 'warehousing')
-          .maybeSingle()
-        if (!warehousingError && warehousingRole && WAREHOUSING_ROLES.has(warehousingRole.role)) setCanAccessWarehousing(true)
-        return
-      }
-      // Explicit legacy ADMIN_EMAILS compatibility for the administrator with no row.
-      if (ADMIN_EMAILS.includes(normalizedEmail)) {
-        setIsSuperAdmin(true)
-        setCanAccessWarehousing(true)
-        setAllowedSections([...ROOT_SECTION_KEYS])
-      }
-    }
-
-    loadAuthorization().finally(() => setAccessLoading(false))
+    let active = true
+    loadDashboardAccess(getSupabase(), userId, userEmail)
+      .then(access => {
+        if (!active || !access) return
+        setAllowedSections(access.sections)
+        setIsSuperAdmin(access.admin)
+        setCanAccessWarehousing(access.warehousing)
+      })
+      .finally(() => { if (active) setAccessLoading(false) })
+    return () => { active = false }
   }, [userId, userEmail, loading, isPortal])
 
   async function setLocale(l: Locale) {
