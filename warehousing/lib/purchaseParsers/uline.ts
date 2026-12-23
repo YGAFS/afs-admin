@@ -100,7 +100,7 @@ function parseLines(text: string): ParsedPurchaseLine[] {
     const followingSku = skuIn(following)
     // Uline's small S-#### label can appear as "$####" in screenshot OCR.
     // Only normalize it directly below a complete product row, without cents.
-    const misread = following.match(/^\$\s*(\d{3,8})(?:\s*[|_=—-]+)?$/)?.[1]
+    const misread = following.match(/^\$\s*-?\s*(\d{3,8})(?:\s*[|_=—-]+)?$/)?.[1]
     const below = !productName(following) ? followingSku : misread && `S-${misread}`
     const inline = skuIn(label)
     if (!inline && below) usedSkuRows.add(index + 1)
@@ -145,11 +145,21 @@ function shippingAddress(text: string) {
   return address.join(', ') || undefined
 }
 
+// Cropped order pages may show neither the logo nor a branded product.
+// The initial OCR pass can also drop the title and the order number.
+export function isUlineOrder(value: string) {
+  if (/\buline\b/i.test(value) && /order\s+(?:details|date|history)|order\s*#/i.test(value)) return true
+  return /\border\s+(?:date|details)\b/i.test(value)
+    && /\bshipment\s+\d+\s+of\s+\d+\b/i.test(value)
+    && /\bunit\s*price\b/i.test(value) && /\bext\.?\s*price\b/i.test(value)
+    && (/\bback\s+to\s+order\s+history\b/i.test(value) || /\border\s+placed\s+by\b/i.test(value))
+}
+
 export const ulineParser: PurchaseParser = {
   id: 'uline',
   canParse(input) {
     const value = `${input.html ?? ''}\n${input.text ?? ''}\n${input.ocrText ?? ''}`
-    return /\buline(?:\.ca)?\b/i.test(value) && /order\s+details|order\s*#|order\s+history/i.test(value)
+    return isUlineOrder(value)
   },
   parse(input): ParsedPurchaseSuggestion {
     const text = textFor(input)

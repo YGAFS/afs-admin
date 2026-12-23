@@ -2,6 +2,7 @@ import type { Bbox, LoggerMessage, Page, Worker } from 'tesseract.js'
 import { amazonSellerLabel, extractAmazonDeliveryDate, isAmazonOrder } from './purchaseParsers/amazon'
 import { cambridgeWaterEmailParser } from './purchaseParsers/cambridgeWaterEmail'
 import { screenshotProductBounds } from './deliveryThumbnail'
+import { isUlineOrder } from './purchaseParsers/uline'
 import { reflowUlineScreenshot } from './ulineOcr'
 
 let workerPromise: Promise<Worker> | null = null
@@ -309,9 +310,9 @@ async function readImageLocally(file: File, onProgress?: (progress: number, stat
     }
 
     try {
-      if (/\buline\b/i.test(text) && /order\s+(?:details|date)|order\s*#/i.test(text)) {
+      if (isUlineOrder(text)) {
         const table = await readUlineTable(file, worker)
-        if (table && /unit price|ext\.?\s*price/i.test(table)) return table
+        if (table && isUlineOrder(table) && /unit price|ext\.?\s*price/i.test(table)) return table
         return text
       }
       const costcoText = await readCostcoColumns(file, worker, result.data)
