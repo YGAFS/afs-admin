@@ -17,6 +17,7 @@ const NAV: { href: string; label: { en: string; ko: string }; roles: Role[] }[] 
   { href: '/requests', label: { en: 'Purchase Requests', ko: 'Purchase Requests' }, roles: ['requester', 'purchasing', 'operations', 'admin'] },
   { href: '/purchases', label: { en: 'Recorded Purchases', ko: 'Recorded Purchases' }, roles: ['bookkeeping'] },
   { href: '/purchases', label: { en: 'My Deliveries', ko: 'My Deliveries' }, roles: ['requester'] },
+  { href: '/guide', label: { en: 'How to Use & Updates', ko: 'How to Use & Updates' }, roles: ['requester', 'bookkeeping', 'operations', 'purchasing'] },
   { href: '/admin', label: { en: 'Admin', ko: 'Admin' }, roles: ['admin'] },
 ]
 
@@ -24,7 +25,7 @@ const ROLE_LABEL: Record<Role, { en: string; ko: string }> = {
   requester: { en: 'Warehouse Manager', ko: 'Warehouse Manager' },
   purchasing: { en: 'Office', ko: 'Office' },
   operations: { en: 'Accounting Manager', ko: 'Accounting Manager' },
-  bookkeeping: { en: 'Bookkeeping', ko: 'Bookkeeping' },
+  bookkeeping: { en: 'Bookkeeper', ko: 'Bookkeeper' },
   admin: { en: 'Admin', ko: 'Admin' },
 }
 

@@ -5,7 +5,7 @@ import { Panel, RequestTable } from './PurchaseViews'
 import LiveOverview from './LiveOverview'
 import { FacilityAccess } from './WorkspaceForms'
 import PurchaseHistory from '@/components/PurchaseHistory'
-import styles from './workspace.module.css'
+import { RoleGuide } from '@/components/RoleGuide'
 import { facilities, exampleManager, requests } from '@/app/workspace-preview/samples'
 
 export type AdminWorkspaceSection = 'overview' | 'requests' | 'record' | 'history' | 'administration' | 'guide'
@@ -62,18 +62,5 @@ function AdminWorkspaceContent({ section, direct, settings }: {
     </>
   }
 
-  return <>
-    <Panel title="General use">
-      <p className={styles.copy}>Request numbers identify the items a warehouse needs. Purchase numbers identify the orders placed with a vendor. A direct purchase has a purchase number of its own.</p>
-    </Panel>
-    <Panel title="Administrator">
-      <ol className={styles.guide}>
-        <li>Review open requests and expected deliveries on Overview.</li>
-        <li>Use Record a purchase to select requested items together or enter a direct purchase.</li>
-        <li>Use Administration to manage company, facility, role and bookkeeping settings.</li>
-      </ol>
-    </Panel>
-    <Panel title="Updates"><p className={styles.copy}>No published updates for this role.</p></Panel>
-  </>
+  return <RoleGuide role="admin" />
 }
-

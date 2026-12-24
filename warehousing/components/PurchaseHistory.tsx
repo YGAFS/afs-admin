@@ -101,6 +101,47 @@ export default function PurchaseHistory() {
   const [completingDeliveryId, setCompletingDeliveryId] = useState<string | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<PurchaseContextMenu | null>(null)
+  const canRecord = role === 'admin' || role === 'bookkeeping'
+  const [ledger, setLedger] = useState<Set<string> | null>(null)
+  const [ledgerBusy, setLedgerBusy] = useState(false)
+  const [ledgerError, setLedgerError] = useState(false)
+  const [retry, setRetry] = useState(0)
+
+  useEffect(() => {
+    if (!canRecord || !user?.id) return
+    let active = true
+    setLedger(null)
+    setLedgerError(false)
+    async function loadLedger() {
+      const response = await ledgerRequest()
+      const ids: string[] = await response.json()
+      if (active) setLedger(new Set(ids))
+    }
+    loadLedger().catch(() => { if (active) setLedgerError(true) })
+    return () => { active = false }
+  }, [canRecord, user?.id, retry])
+
+  async function toggleLedger(id: string) {
+    if (!ledger || ledgerBusy || !canRecord) return
+    setContextMenu(null)
+    setLedgerBusy(true)
+    setActionMessage('')
+    const recorded = !ledger.has(id)
+    try {
+      await ledgerRequest({ id, recorded })
+      const next = new Set(ledger)
+      if (recorded) next.add(id)
+      else next.delete(id)
+      setLedger(next)
+      setActionMessage(recorded ? 'Marked as recorded in ledger.' : 'Ledger check removed.')
+    } catch {
+      setActionMessage('Could not confirm the change. Reloading ledger status.')
+      setRetry(value => value + 1)
+    } finally {
+      setLedgerBusy(false)
+    }
+  }
+
   const canCancelPurchases = role === 'admin' || role === 'purchasing' || role === 'bookkeeping'
   const notificationStorageKey = user?.id ? `warehousing:bookkeeper-notified:${user.id}` : null
 
@@ -330,9 +371,9 @@ export default function PurchaseHistory() {
   }
 
   function handlePurchaseContextMenu(event: MouseEvent<HTMLTableRowElement>, row: PurchaseRow) {
-    if (!row.order_status_url && (!user?.id || (row.created_by_user_id !== user.id && !canMarkDelivered(row)))) return
+    if (!canRecord && !row.order_status_url && (!user?.id || (row.created_by_user_id !== user.id && !canMarkDelivered(row)))) return
     event.preventDefault()
-    setContextMenu({ purchaseId: row.id, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 280)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 245)) })
+    setContextMenu({ purchaseId: row.id, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 280)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 310)) })
   }
 
   useEffect(() => {
@@ -572,6 +613,10 @@ export default function PurchaseHistory() {
       {advancedFilterCount > 0 && <div className="sm:col-span-2 lg:col-span-4"><button type="button" onClick={() => { setCompanyFilter('all'); setOrderDateFrom(''); setOrderDateTo(''); setVendorFilter('') }} className="text-xs font-medium text-ink-muted underline hover:text-ink">Clear advanced filters</button></div>}
     </div>}
 
+    {canRecord && <div role="status" className="text-xs text-ink-muted">
+      {ledgerError ? <>Ledger status unavailable. <button className="underline" onClick={() => setRetry(value => value + 1)}>Retry</button></>
+        : !ledger ? 'Loading ledger status…' : ledgerBusy ? 'Saving ledger status…' : 'Right-click a purchase to mark it as recorded in the ledger or remove the check.'}
+    </div>}
     {loadError ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">Could not load purchases: {loadError}</p>
       : loading ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">Loading purchases...</p>
         : !rows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No recorded purchases yet.</p>
@@ -596,6 +641,7 @@ export default function PurchaseHistory() {
                   {role === 'requester'
                     ? <span tabIndex={hasThumbnail ? 0 : undefined} className={`block truncate font-semibold ${cancelled ? 'text-gray-400' : 'text-ink'}`}>{title}</span>
                     : <Link href={`/purchases/${row.id}`} title={row.notes || undefined} className={`block truncate font-semibold hover:underline ${cancelled ? 'text-gray-400 hover:text-gray-500' : 'text-ink'}`}>{title}</Link>}
+                  {canRecord && ledger?.has(row.id) && <span className="mt-1 inline-flex rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">✓ Recorded in ledger</span>}
                   {row.item_names.length > 0 && <div className={`mt-1 truncate text-xs ${cancelled ? 'text-gray-400' : 'text-ink-muted'}`}>{row.item_names.join(', ')}</div>}
                 </>
                 return <tr key={row.id}
@@ -632,6 +678,11 @@ export default function PurchaseHistory() {
           if (!row) return null
           const isCreator = row.created_by_user_id === user?.id
           return <>
+            {canRecord && <button type="button" disabled={!ledger || ledgerBusy}
+              onClick={() => toggleLedger(row.id)}
+              className="block w-full rounded-md px-2 py-2 text-left text-sm font-semibold text-ink hover:bg-pill disabled:opacity-50">
+              {ledger?.has(row.id) ? 'Remove ledger check' : 'Mark as recorded in ledger'}
+            </button>}
             {row.order_status_url && <a href={row.order_status_url} target="_blank" rel="noopener noreferrer"
               onClick={() => setContextMenu(null)}
               className="block rounded-md px-2 py-2 text-sm font-medium text-ink hover:bg-pill">Open order status ↗</a>}
@@ -648,4 +699,16 @@ export default function PurchaseHistory() {
       </div>
     </>}
   </div>
+}
+
+async function ledgerRequest(change?: { id: string; recorded: boolean }) {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session) throw new Error('Session expired')
+  const response = await fetch('/api/ledger', {
+    method: change ? 'PUT' : 'GET',
+    headers: { Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json' },
+    body: change ? JSON.stringify(change) : undefined,
+  })
+  if (!response.ok) throw new Error('Ledger unavailable')
+  return response
 }

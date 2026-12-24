@@ -420,6 +420,43 @@ export default function PurchaseDetailPage() {
       </section>
       <div className="flex justify-end gap-3"><button type="button" onClick={() => { setEditing(false); setError(null) }} disabled={saving} className="rounded-lg border border-line px-4 py-2 text-sm text-ink-muted hover:bg-pill">Cancel</button><button type="button" onClick={saveChanges} disabled={saving} className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-ink/90 disabled:opacity-50">{saving ? 'Saving...' : 'Save changes'}</button></div>
     </> : <>
+      <details open className="group overflow-hidden rounded-xl border border-line-soft bg-white text-sm">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 font-semibold hover:bg-pill">
+          Accounting breakdown
+          <span className="text-xs font-medium text-ink-muted"><span className="group-open:hidden">Show details ▾</span><span className="hidden group-open:inline">Hide details ▴</span></span>
+        </summary>
+        <dl className="grid gap-4 border-t border-line-soft px-5 py-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Detail label="Company" value={purchase.company_id.toUpperCase()} />
+          <Detail label="Vendor" value={purchase.vendor_name} />
+          <Detail label="Order number" value={purchase.order_number} />
+          <Detail label="Order date" value={purchase.order_date} />
+          <Detail label="Category" value={categories.find(c => c.id === purchase.category_id)?.name ?? null} />
+          <Detail label="Location" value={locations.find(l => l.id === purchase.location_id)?.name || purchase.shipping_location_text} />
+          <Detail label="Payment method" value={paymentMethods.find(m => m.id === purchase.payment_method_id)?.label ?? null} />
+          <Detail label="Card ending" value={purchase.card_last4_snapshot} />
+          <Detail label="Purchase number" value={purchase.purchase_number} />
+        </dl>
+        {lines.length > 0 && <div className="overflow-x-auto">
+          <table className="w-full text-right tabular-nums">
+            <thead className="bg-pill text-xs text-ink-muted"><tr>
+              <th className="px-5 py-3 text-left">Item / SKU</th><th className="px-3">Qty</th>
+              <th className="px-3">Unit price</th><th className="px-5">Line subtotal</th>
+            </tr></thead>
+            <tbody>{lines.map(line => <tr key={line.id} className="border-b border-line-soft">
+              <td className="px-5 py-3 text-left">{line.raw_vendor_product_name}<span className="block text-xs text-ink-muted">{line.vendor_sku}</span></td>
+              <td className="px-3">{line.quantity ?? '—'}</td>
+              <td className="whitespace-nowrap px-3">{money(line.unit_price, purchase.currency)}</td>
+              <td className="whitespace-nowrap px-5">{money(line.line_subtotal, purchase.currency)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+        <dl className="ml-auto max-w-sm space-y-2 px-5 py-4 tabular-nums">
+          {(['subtotal', 'shipping', 'tax', 'total'] as const).map(key =>
+            <div key={key} className={'flex justify-between ' + (key === 'total' ? 'border-t border-line pt-3 font-bold' : '')}>
+              <dt className="capitalize">{key}</dt><dd>{money(purchase[key], purchase.currency)}</dd>
+            </div>)}
+        </dl>
+      </details>
       <section className="rounded-xl border border-line-soft bg-white p-5"><h2 className="mb-3 text-sm font-semibold">Purchase details</h2><dl className="grid gap-3 text-sm sm:grid-cols-2"><Detail label="Email description" value={purchase.description} /><Detail label="Expected delivery" value={purchase.expected_delivery_date} /><Detail label="Total" value={purchase.total == null ? null : `${purchase.currency} ${Number(purchase.total).toFixed(2)}`} />{orderStatusUrl && <div><dt className="text-ink-muted">Order status</dt><dd><a href={orderStatusUrl} target="_blank" rel="noopener noreferrer" className="text-signal-pos hover:underline">Open order status ↗</a></dd></div>}{purchase.notes && <div className="sm:col-span-2"><dt className="text-ink-muted">Notes</dt><dd className="mt-1 whitespace-pre-wrap text-ink">{purchase.notes}</dd></div>}</dl></section>
       <section className="overflow-hidden rounded-xl border border-line-soft bg-white"><h2 className="border-b border-line-soft px-5 py-4 text-sm font-semibold">Items</h2>{lines.length ? <ul className="divide-y divide-line-soft">{lines.map(line => <li key={line.id} className="flex justify-between gap-4 px-5 py-3 text-sm"><span>{line.raw_vendor_product_name}{line.vendor_sku && <span className="block text-xs text-ink-muted">SKU {line.vendor_sku}</span>}</span><span className="shrink-0 text-ink-muted">{line.quantity ?? '—'} · {line.line_subtotal == null ? '—' : `${purchase.currency} ${Number(line.line_subtotal).toFixed(2)}`}</span></li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-faint">No item lines.</p>}</section>
       <section className="overflow-hidden rounded-xl border border-line-soft bg-white"><h2 className="border-b border-line-soft px-5 py-4 text-sm font-semibold">Invoice and attachments</h2>{attachments.length ? <ul className="divide-y divide-line-soft">{attachments.map(file => <li key={file.id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm"><span>📎 {file.file_name}<span className="ml-2 text-xs text-ink-muted">{file.attachment_type}</span></span>{file.url ? <a href={file.url} target="_blank" rel="noreferrer" className="shrink-0 text-signal-pos underline">View file</a> : <span className="text-xs text-ink-faint">File unavailable</span>}</li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-faint">No invoice or attachments uploaded.</p>}</section>
@@ -444,4 +481,8 @@ function Field({ label, className = '', children }: { label: string; className?:
 
 function Detail({ label, value }: { label: string; value: string | null }) {
   return <div><dt className="text-ink-muted">{label}</dt><dd className="mt-1">{value || '—'}</dd></div>
+}
+
+function money(value: number | null, currency: string) {
+  return value == null ? '—' : currency + ' ' + Number(value).toFixed(2)
 }
