@@ -81,12 +81,7 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
     <>
       <Shell role={role} />
       <Welcome key={user.id + role} userId={user.id} role={role} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex shrink-0 justify-end border-b border-line-soft bg-white px-6 py-3">
-          <WarehouseAccountMenu />
-        </header>
-        <main className="flex-1 overflow-auto">{children}</main>
-      </div>
+      <main className="min-w-0 flex-1 overflow-auto">{children}</main>
     </>
   )
 }

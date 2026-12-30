@@ -69,19 +69,8 @@ export default function Shell({ role }: { role: Role }) {
     <WarehouseSidebar
       roleLabel={ROLE_LABEL[role][locale]}
       links={visibleNav.map(({ href, label }) => ({ href, label: label[locale], active: isActive(href) }))}
-      footer={<>
-        {user && (
-          <div className="text-xs text-ink-faint truncate" title={user.email}>
-            {user.email}
-          </div>
-        )}
-        <button
-          onClick={handleLogout}
-          className="w-full text-left px-2 py-1.5 rounded-lg text-xs text-ink-muted hover:bg-pill hover:text-signal-neg transition-colors"
-        >
-          Log out
-        </button>
-      </>}
+      email={user?.email}
+      onLogout={handleLogout}
     />
   )
 }

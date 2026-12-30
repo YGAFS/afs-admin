@@ -32,3 +32,24 @@
 @layer base {
   * { box-sizing: border-box; }
 }
+
+/* Warehousing navigation and purchase views share this compact scale. */
+:root {
+  --wh-canvas: #fff;
+  --wh-sidebar: #f7f7f8;
+  --wh-surface: #f4f4f5;
+  --wh-selected: #e7e7eb;
+  --wh-border: #e4e4e7;
+  --wh-rule: #ededf0;
+  --wh-text: #18181b;
+  --wh-secondary: #52525b;
+  --wh-muted: #5c5c66;
+  --wh-focus: #3f526c;
+  --wh-body: 14px;
+  --wh-caption: 13px;
+  --wh-small: 12px;
+  --wh-radius: 6px;
+  --wh-control: 34px;
+  --wh-gap: 12px;
+  --wh-inset: 24px;
+}

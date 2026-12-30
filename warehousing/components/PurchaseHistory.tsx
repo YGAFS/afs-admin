@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, type MouseEvent } from 'react'
+import styles from './PurchaseHistory.module.css'
 import Link from 'next/link'
 import { createClient } from '@supabase/supabase-js'
 import PurchaseItemPreview from './PurchaseItemPreview'
@@ -80,7 +81,13 @@ function localDateString(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-export default function PurchaseHistory() {
+const amountFormat = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+
+export default function PurchaseHistory({ title, description }: { title: string; description?: string }) {
+  const [expandedId, setExpandedId] = useState<string | null>(null)
   const { user, role } = useAuth()
   const [rows, setRows] = useState<PurchaseRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -370,8 +377,12 @@ export default function PurchaseHistory() {
     }
   }
 
-  function handlePurchaseContextMenu(event: MouseEvent<HTMLTableRowElement>, row: PurchaseRow) {
-    if (!canRecord && !row.order_status_url && (!user?.id || (row.created_by_user_id !== user.id && !canMarkDelivered(row)))) return
+  function hasPurchaseActions(row: PurchaseRow) {
+    return canRecord || !!row.order_status_url || (!!user?.id && (row.created_by_user_id === user.id || canMarkDelivered(row)))
+  }
+
+  function handlePurchaseContextMenu(event: MouseEvent<HTMLElement>, row: PurchaseRow) {
+    if (!hasPurchaseActions(row)) return
     event.preventDefault()
     setContextMenu({ purchaseId: row.id, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 280)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 310)) })
   }
@@ -579,96 +590,135 @@ export default function PurchaseHistory() {
   const vendorOptions = useMemo(() => [...new Set(rows.map(row => row.vendor_name?.trim()).filter((vendor): vendor is string => !!vendor))].sort((a, b) => a.localeCompare(b)), [rows])
   const advancedFilterCount = [companyFilter !== 'all', !!orderDateFrom, !!orderDateTo, !!vendorFilter].filter(Boolean).length
 
-  return <div className="space-y-3">
-    <div className="flex gap-2 border-b border-line-soft" role="tablist" aria-label="Filter purchases by company">
-      {([['all', 'All'], ['afs', 'AFS'], ['tnt', 'TNT'], ['zfs', 'ZFS']] as Array<[CompanyFilter, string]>).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={companyFilter === value} onClick={() => setCompanyFilter(value)} className={`rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold ${companyFilter === value ? 'border-ink text-ink' : 'border-transparent text-ink-muted hover:text-ink'}`}>{label}</button>)}
+  return <section className={styles.page} aria-label={title}>
+    <header>
+      <h1>{title}</h1>
+      {description && <p>{description}</p>}
+    </header>
+    <div className={styles.tabs} role="tablist" aria-label="Filter purchases by company">
+      {([['all', 'All'], ['afs', 'AFS'], ['tnt', 'TNT'], ['zfs', 'ZFS']] as Array<[CompanyFilter, string]>).map(([value, label]) => (
+        <button key={value} type="button" role="tab" aria-selected={companyFilter === value}
+          tabIndex={companyFilter === value ? 0 : -1} onClick={() => setCompanyFilter(value)}
+          onKeyDown={event => {
+            const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll('button'))
+            const index = tabs.indexOf(event.currentTarget)
+            const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
+              Home: 0, End: tabs.length - 1 }[event.key]
+            if (next === undefined) return
+            event.preventDefault()
+            tabs[next].focus()
+            tabs[next].click()
+          }}>{label}</button>
+      ))}
     </div>
-    <div className="flex flex-col gap-3 rounded-xl border border-line-soft bg-white p-4 md:flex-row">
-      <label className="min-w-0 flex-1">
+    <div className={styles.tools}>
+      <label className={styles.search}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="7" /><path d="m16 16 5 5" strokeLinecap="round" />
+        </svg>
         <span className="sr-only">Search purchases</span>
-        <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search purchases, items, prices, requester..." className="w-full rounded-lg border border-line px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink/20" />
+        <input type="search" value={search} onChange={event => setSearch(event.target.value)}
+          placeholder="Search..." />
       </label>
-      <label className="flex items-center gap-2 text-sm text-ink-muted md:shrink-0">
-        <span className="shrink-0">Sort by</span>
-        <select value={sort} onChange={event => setSort(event.target.value as SortKey)} className="rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-ink/20">
+      <label className={styles.sort}>
+        <span>Sort by</span>
+        <select value={sort} onChange={event => setSort(event.target.value as SortKey)}>
           {SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+          <path d="m7 10 5 5 5-5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </label>
-      <button type="button" onClick={() => setAdvancedSearchOpen(open => !open)} aria-expanded={advancedSearchOpen} aria-controls="purchase-advanced-search" className="rounded-lg border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-pill md:shrink-0">
+      <button type="button" onClick={() => setAdvancedSearchOpen(open => !open)} aria-expanded={advancedSearchOpen} aria-controls="purchase-advanced-search" className={styles.advancedButton}>
         {advancedSearchOpen ? 'Hide filters' : 'Advanced search'}{advancedFilterCount ? ` · ${advancedFilterCount}` : ''}
       </button>
     </div>
-    {advancedSearchOpen && <div id="purchase-advanced-search" className="grid gap-3 rounded-xl border border-line-soft bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
-      <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Company</span>
-        <select value={companyFilter} onChange={event => setCompanyFilter(event.target.value as CompanyFilter)} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink">
+    {advancedSearchOpen && <div id="purchase-advanced-search" className={styles.filters}>
+      <label><span>Company</span>
+        <select value={companyFilter} onChange={event => setCompanyFilter(event.target.value as CompanyFilter)}>
           <option value="all">All companies</option><option value="afs">AFS</option><option value="tnt">TNT</option><option value="zfs">ZFS</option>
         </select>
       </label>
-      <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Order date from</span><input type="date" value={orderDateFrom} onChange={event => setOrderDateFrom(event.target.value)} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink" /></label>
-      <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Order date to</span><input type="date" value={orderDateTo} onChange={event => setOrderDateTo(event.target.value)} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink" /></label>
-      <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span>Vendor / purchase source</span>
-        <input value={vendorFilter} onChange={event => setVendorFilter(event.target.value)} list="purchase-vendor-options" placeholder="All vendors" autoComplete="off" className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink" />
+      <label><span>Order date from</span><input type="date" value={orderDateFrom} onChange={event => setOrderDateFrom(event.target.value)} /></label>
+      <label><span>Order date to</span><input type="date" value={orderDateTo} onChange={event => setOrderDateTo(event.target.value)} /></label>
+      <label><span>Vendor / purchase source</span>
+        <input value={vendorFilter} onChange={event => setVendorFilter(event.target.value)} list="purchase-vendor-options" placeholder="All vendors" autoComplete="off" />
         <datalist id="purchase-vendor-options">{vendorOptions.map(vendor => <option key={vendor} value={vendor} />)}</datalist>
       </label>
-      {advancedFilterCount > 0 && <div className="sm:col-span-2 lg:col-span-4"><button type="button" onClick={() => { setCompanyFilter('all'); setOrderDateFrom(''); setOrderDateTo(''); setVendorFilter('') }} className="text-xs font-medium text-ink-muted underline hover:text-ink">Clear advanced filters</button></div>}
+      {advancedFilterCount > 0 && <div className={styles.clearRow}><button type="button" onClick={() => { setCompanyFilter('all'); setOrderDateFrom(''); setOrderDateTo(''); setVendorFilter('') }} className={styles.clear}>Clear advanced filters</button></div>}
     </div>}
 
-    {canRecord && <div role="status" className="text-xs text-ink-muted">
+    {canRecord && <div role="status" className={styles.ledgerHint}>
       {ledgerError ? <>Ledger status unavailable. <button className="underline" onClick={() => setRetry(value => value + 1)}>Retry</button></>
-        : !ledger ? 'Loading ledger status…' : ledgerBusy ? 'Saving ledger status…' : 'Right-click a purchase to mark it as recorded in the ledger or remove the check.'}
+        : !ledger ? 'Loading ledger status…' : ledgerBusy ? 'Saving ledger status…' : <><span className={styles.desktopHint}>Right-click a purchase to mark it as recorded in the ledger or remove the check.</span><span className={styles.touchHint}>Expand a purchase to manage ledger status.</span></>}
     </div>}
-    {loadError ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">Could not load purchases: {loadError}</p>
-      : loading ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">Loading purchases...</p>
-        : !rows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No recorded purchases yet.</p>
-          : !visibleRows.length ? <p className="rounded-xl border border-line-soft bg-white p-6 text-sm text-ink-faint">No purchases match your current filters.</p>
-          : <div className="mx-auto w-full min-w-0 overflow-x-auto rounded-xl border border-line-soft bg-white"><table className="mx-auto w-full min-w-0 table-fixed text-left text-sm">
-              {role === 'requester'
-                ? <colgroup><col className="w-[8%]" /><col className="w-[34%]" /><col className="w-[15%]" /><col className="w-[13%]" /><col className="w-[16%]" /><col className="w-[14%]" /></colgroup>
-                : <colgroup><col className="w-[6%]" /><col className="w-[18%]" /><col className="w-[9%]" /><col className="w-[11%]" /><col className="w-[11%]" /><col className="w-[14%]" /><col className="w-[7%]" /><col className="w-[10%]" /><col className="w-[14%]" /></colgroup>}
-              <thead className="bg-pill/50 text-xs text-ink-muted"><tr>
-                {['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', ...(role === 'requester' ? [] : ['Requester', 'Card last 4', 'Total']), role === 'requester' ? 'Delivery status' : 'Status / Report'].map(label => <th key={label} className={`px-2 py-3 ${label === 'Company' || label === 'Status / Report' || label === 'Delivery status' ? 'text-center' : ''} ${label === 'Total' ? 'text-right' : ''}`}>{label}</th>)}
-              </tr></thead>
-              <tbody>{visibleRows.map(row => {
-                const isCreator = !!user?.id && row.created_by_user_id === user.id
-                const mark = notificationMarks[row.id]
-                const alreadyReported = reportedPurchaseIds.has(row.id)
-                const overdue = !!row.expected_delivery_date && row.expected_delivery_date < today
-                const canReceive = canMarkDelivered(row)
-                const cancelled = !!row.cancelled_at
-                const title = row.title || (role === 'requester' ? 'Purchase' : row.purchase_number)
-                const hasThumbnail = row.screenshot_paths.length > 0 && supportsDeliveryThumbnail(row.vendor_name)
-                const itemContent = <>
-                  {role === 'requester'
-                    ? <span tabIndex={hasThumbnail ? 0 : undefined} className={`block truncate font-semibold ${cancelled ? 'text-gray-400' : 'text-ink'}`}>{title}</span>
-                    : <Link href={`/purchases/${row.id}`} title={row.notes || undefined} className={`block truncate font-semibold hover:underline ${cancelled ? 'text-gray-400 hover:text-gray-500' : 'text-ink'}`}>{title}</Link>}
-                  {canRecord && ledger?.has(row.id) && <span className="mt-1 inline-flex rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">✓ Recorded in ledger</span>}
-                  {row.item_names.length > 0 && <div className={`mt-1 truncate text-xs ${cancelled ? 'text-gray-400' : 'text-ink-muted'}`}>{row.item_names.join(', ')}</div>}
-                </>
-                return <tr key={row.id}
-                  onContextMenu={event => handlePurchaseContextMenu(event, row)}
-                  className={`border-t border-line-soft ${cancelled ? 'bg-gray-50 text-gray-400' : ''}`}>
-                <td className="whitespace-nowrap px-2 py-3 text-center">{row.company_id.toUpperCase()}</td>
-                <td className="px-2 py-3">
-                  {hasThumbnail && row.vendor_name
-                    ? <PurchaseItemPreview name={title} client={supabase} paths={row.screenshot_paths} vendor={row.vendor_name}>{itemContent}</PurchaseItemPreview>
-                    : itemContent}
-                </td>
-                <td className="break-words px-2 py-3">{row.vendor_name || '—'}</td>
-                <td className="whitespace-nowrap px-2 py-3">{row.order_date || '—'}</td><td className="whitespace-nowrap px-2 py-3">{row.expected_delivery_date || '—'}</td>
-                {role !== 'requester' && <><td className="px-2 py-3"><span className="block truncate" title={row.created_by_email}>{row.created_by_email || '—'}</span></td><td className="whitespace-nowrap px-2 py-3">{row.card_last4_snapshot || '—'}</td>
-                <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums">{row.total == null ? '—' : `${row.currency} ${Number(row.total).toFixed(2)}`}</td></>}
-                <td className="px-2 py-3 text-center"><div className="flex flex-col items-center gap-1">
-                  {row.cancelled_at && <span title={`Cancellation recorded ${new Date(row.cancelled_at).toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700">Cancelled</span>}
-                  {!row.cancelled_at && row.delivery_completed_at && <span title={`Delivery completed ${new Date(row.delivery_completed_at).toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Delivered</span>}
-                  {!row.cancelled_at && !row.delivery_completed_at && row.expected_delivery_date && <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${overdue ? 'bg-red-50 text-red-700' : 'bg-blue-50 text-blue-700'}`}>{overdue ? 'Overdue' : 'In transit'}</span>}
-                  {canCancelPurchases && isCreator && !row.cancelled_at && !row.delivery_completed_at && <button type="button" onClick={() => void cancelPurchase(row)} disabled={cancellingPurchaseId === row.id} title="Record purchase and payment cancellation" aria-label={`Mark ${row.title || row.purchase_number} as cancelled`} className="whitespace-nowrap rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-wait disabled:opacity-50">{cancellingPurchaseId === row.id ? 'Saving…' : 'Cancel'}</button>}
-                  {canReceive && !row.cancelled_at && !row.delivery_completed_at && <button type="button" onClick={() => void markDelivered(row)} disabled={completingDeliveryId === row.id} title="Mark delivery complete" aria-label={`Mark ${row.title || row.purchase_number} as delivered`} className="whitespace-nowrap rounded-md border border-emerald-200 px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-50">{completingDeliveryId === row.id ? 'Saving…' : 'Mark delivered'}</button>}
-                  {role !== 'requester' && (alreadyReported || (isCreator && mark)) ? <span title={alreadyReported ? 'Bookkeeper report email is recorded in the shared purchase history.' : mark?.manually ? 'Marked sent manually' : `Sent ${new Date(mark?.sentAt ?? '').toLocaleString()}`} className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Reported</span>
-                    : role !== 'requester' && isCreator && !row.cancelled_at && <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className="whitespace-nowrap rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-pill disabled:cursor-wait disabled:opacity-50">{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>}
-                </div></td>
-              </tr>
-              })}</tbody>
-            </table></div>}
+    {loadError ? <p role="alert" className={styles.message}>Could not load purchases: {loadError}</p>
+      : loading ? <p className={styles.message}>Loading purchases...</p>
+        : !rows.length ? <p className={styles.message}>No recorded purchases yet.</p>
+          : !visibleRows.length ? <p className={styles.message}>No purchases match your current filters.</p>
+          : <div className={styles.results}>
+              <table aria-label={title} className={role === 'requester' ? styles.deliveries : undefined}>
+                <thead><tr>
+                  {['Company', 'Purchase item', 'Vendor', 'Order date', 'Expected delivery', ...(role === 'requester' ? [] : ['Requester', 'Card last 4', 'Total']), role === 'requester' ? 'Delivery status' : 'Status / Report'].map(label => (
+                    <th key={label} scope="col">{label}</th>
+                  ))}
+                </tr></thead>
+                <tbody>{visibleRows.map(row => {
+                  const isCreator = !!user?.id && row.created_by_user_id === user.id
+                  const mark = notificationMarks[row.id]
+                  const alreadyReported = reportedPurchaseIds.has(row.id)
+                  const overdue = !!row.expected_delivery_date && row.expected_delivery_date < today
+                  const canReceive = canMarkDelivered(row)
+                  const cancelled = !!row.cancelled_at
+                  const title = row.title || (role === 'requester' ? 'Purchase' : row.purchase_number)
+                  const hasThumbnail = row.screenshot_paths.length > 0 && supportsDeliveryThumbnail(row.vendor_name)
+                  const expanded = expandedId === row.id
+                  const itemContent = <>
+                    {role === 'requester'
+                      ? <span tabIndex={hasThumbnail ? 0 : undefined} title={title} className={`block truncate font-semibold ${cancelled ? 'text-gray-400' : 'text-ink'}`}>{title}</span>
+                      : <Link href={`/purchases/${row.id}`} title={title} className={`block truncate font-semibold hover:underline ${cancelled ? 'text-gray-400 hover:text-gray-500' : 'text-ink'}`}>{title}</Link>}
+                    {canRecord && ledger?.has(row.id) && <span className="block truncate text-[12px] font-medium text-emerald-800">✓ Recorded in ledger</span>}
+                  </>
+                  return <tr key={row.id}
+                    onContextMenu={event => handlePurchaseContextMenu(event, row)}
+                    className={expanded ? styles.expanded : undefined} data-cancelled={cancelled || undefined}>
+                  <td data-label="Company">{row.company_id.toUpperCase()}</td>
+                  <td className={styles.item}>
+                    {hasThumbnail && row.vendor_name
+                      ? <PurchaseItemPreview name={title} client={supabase} paths={row.screenshot_paths} vendor={row.vendor_name}>{itemContent}</PurchaseItemPreview>
+                      : itemContent}
+                    <button type="button" className={styles.more} aria-expanded={expanded}
+                      aria-label={`${expanded ? 'Hide' : 'Show'} details for ${title}`} onClick={() => setExpandedId(expanded ? null : row.id)}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                        <path d="m7 10 5 5 5-5" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </button>
+                  </td>
+                  <td className={styles.vendor} title={row.vendor_name || undefined}>{row.vendor_name || '—'}</td>
+                  <td className={styles.date}>{row.order_date || '—'}</td>
+                  <td data-label="Expected delivery">{row.expected_delivery_date || '—'}</td>
+                  {role !== 'requester' && <>
+                    <td data-label="Requester" title={row.created_by_email}>{row.created_by_email || '—'}</td>
+                    <td data-label="Card last 4">{row.card_last4_snapshot || '—'}</td>
+                    <td className={styles.total}>{row.total == null ? '—' : `${row.currency} ${amountFormat.format(row.total)}`}</td>
+                  </>}
+                  <td className={styles.status}><div>
+                    {row.cancelled_at && <span title={`Cancellation recorded ${new Date(row.cancelled_at).toLocaleString()}`} className={styles.negative}>Cancelled</span>}
+                    {!row.cancelled_at && row.delivery_completed_at && <span title={`Delivery completed ${new Date(row.delivery_completed_at).toLocaleString()}`} className={styles.positive}>Delivered</span>}
+                    {!row.cancelled_at && !row.delivery_completed_at && row.expected_delivery_date && <span className={overdue ? styles.negative : styles.pending}>{overdue ? 'Overdue' : 'In transit'}</span>}
+                    {canCancelPurchases && isCreator && !row.cancelled_at && !row.delivery_completed_at && <button type="button" onClick={() => void cancelPurchase(row)} disabled={cancellingPurchaseId === row.id} title="Record purchase and payment cancellation" aria-label={`Mark ${row.title || row.purchase_number} as cancelled`} className={styles.action}>{cancellingPurchaseId === row.id ? 'Saving…' : 'Cancel'}</button>}
+                    {canReceive && !row.cancelled_at && !row.delivery_completed_at && <button type="button" onClick={() => void markDelivered(row)} disabled={completingDeliveryId === row.id} title="Mark delivery complete" aria-label={`Mark ${row.title || row.purchase_number} as delivered`} className={styles.action}>{completingDeliveryId === row.id ? 'Saving…' : 'Mark delivered'}</button>}
+                    {role !== 'requester' && (alreadyReported || (isCreator && mark)) ? <span title={alreadyReported ? 'Bookkeeper report email is recorded in the shared purchase history.' : mark?.manually ? 'Marked sent manually' : `Sent ${new Date(mark?.sentAt ?? '').toLocaleString()}`} className={styles.positive}>Reported</span>
+                      : role !== 'requester' && isCreator && !row.cancelled_at && <button type="button" onClick={() => void emailBookkeeper(row)} disabled={sendingPurchaseId === row.id} title="Email Bookkeeper" aria-label={`Email Bookkeeper about ${row.title || row.purchase_number}`} className={styles.action}>{sendingPurchaseId === row.id ? 'Sending…' : 'Report'}</button>}
+                    {expanded && hasPurchaseActions(row) && (
+                      <button type="button" className={styles.mobileActions}
+                        onClick={event => handlePurchaseContextMenu(event, row)}>More actions</button>
+                    )}
+                  </div></td>
+                </tr>
+                })}</tbody>
+              </table>
+            </div>}
     {actionMessage && <p role="status" className="text-sm text-ink-muted">{actionMessage}</p>}
     {contextMenu && <>
       <button type="button" aria-label="Close purchase actions" onClick={() => setContextMenu(null)} className="fixed inset-0 z-40 cursor-default" />
@@ -698,7 +748,7 @@ export default function PurchaseHistory() {
         })()}
       </div>
     </>}
-  </div>
+  </section>
 }
 
 async function ledgerRequest(change?: { id: string; recorded: boolean }) {

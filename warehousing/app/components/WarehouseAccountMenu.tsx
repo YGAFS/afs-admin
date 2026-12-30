@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useAuth } from '../providers'
 import { INTRANET_ORIGIN, intranetLinks } from '@/lib/intranetSections'
 
-export default function WarehouseAccountMenu() {
+export default function WarehouseAccountMenu({ inSidebar = false }: { inSidebar?: boolean }) {
   const { user, intranetSections } = useAuth()
   const [open, setOpen] = useState(false)
   const menuId = useId()
@@ -37,11 +37,11 @@ export default function WarehouseAccountMenu() {
     <div ref={container} className="relative z-30">
       <button ref={button} type="button" aria-label="My Account" title={user.email} aria-controls={menuId} aria-expanded={open}
         onClick={() => setOpen(value => !value)}
-        className="grid size-9 place-items-center rounded-full bg-ink text-xs font-bold text-white shadow-sm transition-colors hover:bg-ink/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+        className={`grid place-items-center rounded-full bg-ink font-bold text-white hover:bg-ink/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${inSidebar ? "size-8 text-[12px]" : "size-9 text-xs shadow-sm"}`}>
         {initials}
       </button>
       {open && (
-        <nav id={menuId} aria-label="Account links" className="absolute right-0 top-full mt-2 w-64 overflow-hidden rounded-xl border border-line-soft bg-white shadow-lg">
+        <nav id={menuId} aria-label="Account links" className={`absolute ${inSidebar ? 'left-0 bottom-full mb-2 w-[min(16rem,75vw)]' : 'right-0 top-full mt-2 w-64'} overflow-hidden rounded-xl border border-line-soft bg-white shadow-lg`}>
           <p title={user.email} className="truncate border-b border-line-soft px-4 py-3 text-sm font-semibold text-ink">{user.email}</p>
           <a href={`${INTRANET_ORIGIN}/portal`} className={linkClass}>My Employee Portal</a>
           {intranetLinks(intranetSections).map(({ key, label }) => (
